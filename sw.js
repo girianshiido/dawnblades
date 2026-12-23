@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v1.0.0";
+const VERSION = "dawnblades-v2.0.0";
 const assets = [
   "./",
   "index.html",
@@ -8,21 +8,42 @@ const assets = [
   "stage.js",
   "style.css",
   "manifest.webmanifest",
-  "morning.mp3",
+  "skyward.mp3",
+  "pwa.js",
   "icon.png",
   "icon512.webp",
   "art/lora.woff",
   "art/nunito.woff",
 ];
-for (const [type, n] of Object.entries({ sky: 4, h: 3, face: 3, m: 6 }))
+for (const [type, n] of Object.entries({
+  action: 3,
+  sky: 4,
+  h: 3,
+  face: 3,
+  m: 6,
+}))
   for (let i = 0; i < n; i++) assets.push("art/" + type + i + ".webp");
+// v1 has no update control. Bootstrap those clients once. Future builds
+// stay in the waiting state until the player chooses Update.
 self.oninstall = (e) =>
   e.waitUntil(
-    caches
-      .open(VERSION)
-      .then((cache) => cache.addAll(assets))
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const bootstrap = await caches.has("dawnblades-v1.0.0");
+      const cache = await caches.open(VERSION);
+      await cache.addAll(
+        assets.map(
+          (path) =>
+            new Request(new URL(path, self.registration.scope), {
+              cache: "reload",
+            }),
+        ),
+      );
+      if (bootstrap) await self.skipWaiting();
+    })(),
   );
+self.onmessage = (e) => {
+  if (e.data?.type === "ACTIVATE") e.waitUntil(self.skipWaiting());
+};
 self.onactivate = (e) =>
   e.waitUntil(
     caches

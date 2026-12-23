@@ -76,15 +76,34 @@
         >
           <img src="art/m0.webp" alt="" /><span>Spirits</span>
         </button>
+        <div id="appActions">
+          <button id="install">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 2v13m-5-5 5 5 5-5M4 16v5h16v-5" /></svg
+            >Install
+          </button>
+          <button id="update">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M20 6v6h-6M4 18v-6h6M5 8a8 8 0 0 1 15 3M19 16a8 8 0 0 1-15-3"
+              /></svg
+            >Update
+          </button>
+        </div>
         <div id="ground">
           <img id="pet" hidden alt="" />
           <div id="player" class="actor">
             <img id="hero" src="art/h0.webp" alt="Kael" draggable="false" />
           </div>
+          <div id="focusHud">
+            <b id="focusName">Focus</b>
+            <div class="bar"><i id="focus"></i></div>
+          </div>
           <div id="foe" class="actor">
             <div id="health">
               <b id="monster"></b>
               <div class="bar"><i id="hp"></i></div>
+              <small id="life"></small>
             </div>
             <img id="mob" src="art/m0.webp" alt="" draggable="false" />
           </div>
@@ -92,7 +111,9 @@
         <canvas id="effects"></canvas>
         <div id="controls">
           <button id="strike" data-act="strike">
-            <span data-icon="sword"></span>Strike<span id="tapgain"></span>
+            <span id="beats" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span data-icon="sword"></span><span id="verb">Strike</span
+            ><span id="tapgain"></span>
           </button>
           <button id="burst" data-act="boost">
             <span data-icon="bolt"></span><span id="boostlabel">Overdrive</span
@@ -113,7 +134,7 @@
       </div>
       <div id="content"></div>
     </dialog>
-    <audio id="theme" src="morning.mp3" preload="none" loop></audio>
+    <audio id="theme" src="skyward.mp3" preload="none" loop></audio>
     <script type="module" src="game.js"></script>
   </body>
 </html>

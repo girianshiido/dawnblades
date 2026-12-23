@@ -1,6 +1,18 @@
 import * as E from "./engine.js";
 import { icon } from "./icons.js";
-import { fx, animate, play, configure } from "./stage.js";
+import { setupPWA } from "./pwa.js";
+import {
+  windup,
+  enemyCast,
+  enemyHit,
+  stopCast,
+  strikeFx,
+  vanish,
+  enter,
+  resetEffects,
+  play,
+  configure,
+} from "./stage.js";
 const $ = (q) => document.querySelector(q),
   $$ = (q) => [...document.querySelectorAll(q)];
 const write = (q, t) => {
@@ -16,7 +28,9 @@ let s = E.fresh(),
   taps = [],
   last = Date.now(),
   lastSave = last,
-  lastBeat = 0,
+  lastPaint = 0,
+  autoCasting = false,
+  enemyCasting = false,
   saved = true,
   started = false;
 const { fmt, rate, heroes, forge, gifts, goals } = E;
@@ -41,17 +55,25 @@ const notice = (t) => {
 };
 try {
   const state = JSON.parse(localStorage.getItem(key));
-  if (E.valid(state)) s = state;
+  const restored = E.restore(state);
+  if (restored) s = restored;
   else if (state) saved = false;
   else s.calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 } catch {
   saved = false;
 }
+const pending = [];
+function snapshot() {
+  if (!pending.length) return s;
+  const copy = structuredClone(s);
+  for (const { hit } of pending) E.land(copy, hit);
+  return copy;
+}
 function save() {
   if (!saved) return;
   s.time = Date.now();
   try {
-    localStorage.setItem(key, JSON.stringify(s));
+    localStorage.setItem(key, JSON.stringify(snapshot()));
     lastSave = s.time;
   } catch {
     saved = false;
@@ -168,7 +190,32 @@ function store(permanent) {
     "</div>"
   );
 }
+function forgePanel() {
+  return (
+    '<div class="wrap"><details class="block scaleBox" ' +
+    (E.available(s) ? "open" : "") +
+    '><summary>Drake scales · <em id="scales"></em></summary>' +
+    row(
+      "<p>Each dragon drops one scale. Redistribute freely until rebirth.</p>",
+      button("refund", "Reclaim"),
+    ) +
+    '<div class="row">' +
+    E.paths
+      .map(([ic, name, desc], i) =>
+        button(
+          "infuse:" + i,
+          icon(ic) + name + ' <em id="spent' + i + '"></em>',
+        ),
+      )
+      .join("") +
+    '</div><p class="pass" id="effectsText"></p></details>' +
+    store(false) +
+    "</div>"
+  );
+}
 function echoPanel() {
+  const count = s.levels.filter(Boolean).length;
+  const [tech, desc] = E.arts[s.chain[2]];
   const [name, effect] = E.refrain(s.chain);
   return (
     '<div class="wrap">' +
@@ -176,7 +223,10 @@ function echoPanel() {
       row(
         title(
           "Refrain · <em>" + name + "</em>",
-          effect + ". Tap a portrait below to change its note.",
+          effect +
+            (count === 1
+              ? ". Hire another hero to change the notes."
+              : ". Tap a portrait to change the order."),
         ),
         button("guide", "All refrains"),
       ) +
@@ -185,12 +235,21 @@ function echoPanel() {
           .map((h, i) =>
             button(
               "note:" + i,
-              '<img alt="" src="art/face' + h + '.webp">' + heroes[h][0],
+              '<span class="count">' +
+                (i + 1) +
+                '</span><img alt="" src="art/face' +
+                h +
+                '.webp">' +
+                heroes[h][0],
               "choice c" + h,
             ),
           )
           .join("") +
-        "</div>",
+        '</div><p class="pass"><em>3rd strike · ' +
+        tech +
+        "</em>" +
+        desc +
+        "</p>",
     ) +
     block(
       title(
@@ -208,27 +267,42 @@ function echoPanel() {
   );
 }
 function prestigePanel() {
+  const [light, dragons] = E.target(s.tier);
+  const [nextLight, nextDragons] = E.target(s.tier + 1);
+  const meter = (id, unit, goal) =>
+    '<div class="milestone"><span>' +
+    unit +
+    '</span><em><span id="' +
+    id +
+    '"></span> / ' +
+    goal +
+    '</em><div class="bar"><i id="' +
+    id +
+    'Bar"></i></div></div>';
   return (
     '<div class="wrap">' +
     block(
       row(
-        title(
-          "Rebirth · <em>Run " + (s.runs + 1) + "</em>",
-          "Return to the meadows with permanent crystals and a tap echo. Earn 85K Light in a run to unlock rebirth.",
-        ),
+        "<h3>Rebirth · Run " + (s.runs + 1) + "</h3>",
         gold("rebirth", "Rebirth " + gem + '<span id="gain"></span>'),
       ) +
+        '<div class="targets">' +
+        meter("run", "Light earned", fmt(light)) +
+        meter("dragons", "Dragons defeated", dragons) +
+        "</div>" +
         row(
-          '<p>Run total · <em id="run"></em> &nbsp; Lifetime boost · <em>×' +
-            rate(E.aura(s)) +
-            "</em></p>",
+          '<p id="condition"></p>',
           button("gifts", "Crystal shop " + gem + " " + s.shards),
         ),
     ) +
     block(
       title(
-        "A lasting legacy",
-        "Every crystal ever earned boosts all production, even after you spend it. Keep your gifts, goals, records and refrain. Hero levels and forge upgrades reset.",
+        "Next run · " +
+          fmt(nextLight) +
+          " Light and " +
+          nextDragons +
+          " dragons",
+        "Each lifetime crystal increases production, even once spent. Keep your gifts, goals, records and refrain. Kael starts at level 1. Forge upgrades and Drake scales reset. Saved notes return as you rehire heroes.",
       ),
     ) +
     "</div>"
@@ -239,16 +313,15 @@ function panel() {
     a.classList.toggle("active", i === tab);
     a.setAttribute("aria-pressed", String(i === tab));
   });
-  $("#panel").innerHTML = [
-    heroesPanel,
-    () => '<div class="wrap">' + store(false) + "</div>",
-    echoPanel,
-    prestigePanel,
-  ][tab]();
+  $("#panel").innerHTML = [heroesPanel, forgePanel, echoPanel, prestigePanel][
+    tab
+  ]();
   $("#panel").scrollTop = 0;
   paint();
 }
-let old = -1,
+let arrival = null,
+  lastRoster = "",
+  old = -1,
   lead = -1;
 function scene() {
   if (old !== s.kills) {
@@ -269,15 +342,9 @@ function scene() {
     ).join("");
     $("#mob").src = "art/m" + k + ".webp";
     $("#foe").classList.toggle("boss", k === 5);
-    write("#monster", E.spirits[k]);
-    if (old >= 0 && !s.calm)
-      $("#foe").animate(
-        [
-          { opacity: 0, translate: "-20% 0" },
-          { opacity: 1, translate: "-50% 0" },
-        ],
-        { duration: 280, easing: "ease-out" },
-      );
+    $("#foe").classList.toggle("titan", k === 4);
+    if (arrival !== null) enter(arrival);
+    arrival = null;
     old = s.kills;
   }
   if (lead !== s.leader) {
@@ -293,9 +360,22 @@ function scene() {
     $("#pet").src = $("#spirits img").src = "art/m" + (s.bond - 1) + ".webp";
   }
   const life = E.hp(s) - s.progress;
+  const warning = E.canCounter(s);
+  $("#foe").classList.toggle("warning", warning);
+  write(
+    "#monster",
+    warning
+      ? "Counter! " + E.threat(s).toFixed(1) + "s"
+      : E.spirits[E.spirit(s)],
+  );
+  write("#life", rate(Math.max(0.01, life)) + " HP");
+  write("#verb", warning ? "Counter" : "Strike");
+  $("#strike").classList.toggle("counter", warning);
+  write("#focusName", "Focus · " + Math.floor(s.focus * 100) + "%");
+  $("#focus").style.width = s.focus * 100 + "%";
   $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
   $("#health").ariaLabel =
-    E.spirits[E.spirit(s)] + ", " + fmt(life) + " Light left";
+    E.spirits[E.spirit(s)] + ", " + rate(life) + " HP left";
 }
 function paint() {
   const st = E.stats(s);
@@ -303,7 +383,27 @@ function paint() {
   write("#light", fmt(s.light));
   write("#gems", fmt(s.shards));
   write("#income", "+" + rate(st.ps) + " / sec");
-  const amount = "+" + rate(st.tap);
+  const next = E.nextStrike(s, st),
+    amount = "+" + rate(next.amount);
+  const roster = s.levels.map((n) => n > 0).join() + s.chain.join();
+  if (tab === 2 && roster !== lastRoster) $("#panel").innerHTML = echoPanel();
+  lastRoster = roster;
+  const colors = ["#ff8b48", "#3adff7", "#ba88ff"];
+  $$("#beats i").forEach((a, i) => {
+    a.classList.toggle("filled", i < s.combo);
+    a.classList.toggle("next", i === s.combo);
+    a.style.setProperty("--note", colors[s.chain[i]]);
+  });
+  const strike = $("#strike");
+  strike.classList.toggle("finish", next.finisher);
+  strike.style.setProperty("--lit", colors[next.hero]);
+  strike.title =
+    heroes[next.hero][0] +
+    " · " +
+    (next.finisher ? E.arts[next.hero][0] : "Strike") +
+    " · " +
+    (s.combo + 1) +
+    "/3";
   if ($("#tapgain").textContent !== amount)
     $("#tapgain").innerHTML = amount + coin;
   $("#charge").style.width =
@@ -323,13 +423,17 @@ function paint() {
   );
   $$("nav button")[1].classList.toggle(
     "badge",
-    tab !== 1 && forge.some((_, i) => E.cost(s, i) <= s.light),
+    tab !== 1 &&
+      (E.available(s) > 0 || forge.some((_, i) => E.cost(s, i) <= s.light)),
   );
   $$("nav button")[3].classList.toggle("badge", tab !== 3 && E.gain(s) > 0);
   if (tab === 0)
     heroes.forEach(([name], i) => {
       const [n, c] = E.quote(s, i, qty);
-      write("#level" + i, "Lv. " + s.levels[i]);
+      write("#level" + i, s.levels[i] ? "Lv. " + s.levels[i] : "");
+      $("#level" + i)
+        .closest(".card")
+        .classList.toggle("locked", !s.levels[i]);
       write(
         "#yield" + i,
         (s.levels[i] ? "" : "+") +
@@ -345,11 +449,20 @@ function paint() {
       );
       write(
         "#num" + i,
-        !n ? "Max" : s.levels[i] ? "+" + n : n > 1 ? "+" + n : "Hire",
+        !n
+          ? "Max"
+          : s.levels[i]
+            ? n === 1 && c < 1000
+              ? "Upgrade"
+              : "+" + n
+            : n > 1
+              ? "Hire ×" + n
+              : "Hire",
       );
       write("#cost" + i, n ? fmt(c) : "");
       const btn = $("#num" + i).parentElement;
       btn.classList.toggle("dim", c > s.light || !n);
+      btn.classList.toggle("long", btn.textContent.length >= 8);
       btn.ariaLabel =
         (s.levels[i] ? "Upgrade " : "Hire ") +
         name +
@@ -369,15 +482,47 @@ function paint() {
       a.parentElement.classList.toggle("dim", c > (perm ? s.shards : s.light));
     });
   }
+  if (tab === 1) {
+    $("#panel .scaleBox").hidden = !E.zone(s);
+    const num = E.available(s);
+    write("#scales", num + " left");
+    E.paths.forEach((v, i) => {
+      write("#spent" + i, "×" + s.scales[i]);
+      $("#spent" + i).parentElement.disabled = num === 0;
+    });
+    write("#effectsText", E.paths.map((a) => a[1] + " " + a[2]).join(" · "));
+    $('[data-act="refund"]').disabled = !s.scales.some(Boolean);
+  }
   if (tab === 2) {
     write("#best", s.best + " taps");
     write("#ghost", rate(st.ghost) + " /s");
-    $$(".choice").forEach((a, i) => a.classList.toggle("active", i === s.step));
+    $$(".choice").forEach((a, i) => {
+      a.classList.toggle("active", i === s.combo);
+      a.disabled = s.levels.filter(Boolean).length < 2;
+    });
   }
   if (tab === 3) {
-    write("#gain", "+" + fmt(E.gain(s)));
-    write("#run", fmt(s.run));
-    $("#gain").parentElement.classList.toggle("dim", !E.gain(s));
+    const [light, dragons] = E.target(s.tier),
+      gain = E.gain(s);
+    write("#gain", gain ? "+" + fmt(gain) : "Locked");
+    const btn = $("#gain").parentElement;
+    btn.classList.toggle("dim", !gain);
+    btn.disabled = !gain;
+    for (const [id, value, goal] of [
+      ["run", s.run, light],
+      ["dragons", E.zone(s), dragons],
+    ]) {
+      write("#" + id, fmt(value));
+      const bar = $("#" + id + "Bar");
+      bar.style.width = Math.min(100, (value / goal) * 100) + "%";
+      bar.closest(".milestone").classList.toggle("met", value >= goal);
+    }
+    write(
+      "#condition",
+      gain
+        ? "Ready · Push further for more crystals."
+        : "Meet both goals in this run. Spending Light is fine.",
+    );
   }
 }
 const dialog = $("#dialog");
@@ -528,6 +673,8 @@ function statsPanel() {
       data("Light earned this run", fmt(s.run)) +
       data("All-time Light", fmt(s.total)) +
       data("All-time taps", fmt(s.taps)) +
+      data("Time to fill Focus", E.period(s).toFixed(2) + " s") +
+      data("Counters", fmt(s.counters)) +
       data("Spirits cleared", fmt(s.allKills)) +
       data("Rebirths", s.runs) +
       data("Lifetime crystals", fmt(s.earned)) +
@@ -540,19 +687,23 @@ function help() {
     "How to play",
     title(
       "1 · Strike for Light",
-      "Tap anywhere on the landscape or press Space. Each point of Light also fills your spirit chest. Clearing a spirit adds a bonus, and every sixth spirit doubles its chest reward.",
+      "Tap the landscape or press Space. Your team earns Light continuously. Only hits take HP from a spirit. Each win grants a chest, with double rewards from dragons.",
     ) +
       title(
-        "2 · Invest",
-        "Hire heroes and buy levels to generate Light automatically. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
+        "2 · Focus and counters",
+        "Levels speed up Focus. Every hit you land adds 10 points. At 100 your leader releases the power stored by the team. When Counter appears, strike to cancel the enemy attack, deal triple damage and gain 30 Focus instead. A hit from a spirit delays your next attack but leaves your Light and stored power intact.",
       ) +
       title(
-        "3 · Multiply",
-        "Spend Light in the Forge. Change the three notes in Echoes to suit your build. A full Overdrive meter makes all Light gains four times as fast for a short time.",
+        "3 · Invest",
+        "Kael starts at level 1. Hire Mira and Syl to unlock more notes in Echoes. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
       ) +
       title(
-        "4 · Rebirth",
-        "Earn 85K Light in a run to start again with permanent crystals. A copy of your fastest tapping burst joins every future run.",
+        "4 · Multiply",
+        "Each third tap triggers the final hero’s technique. Change your order in Echoes. Spend a scale in the Forge after each dragon. A full Overdrive meter makes all Light gains four times as fast for a short time.",
+      ) +
+      title(
+        "5 · Rebirth",
+        "Earn 85K Light and defeat three dragons for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers every future run. Rehire your heroes to restore their saved notes.",
       ) +
       gold("close", "Back to the sky"),
   );
@@ -583,27 +734,74 @@ function collect(dt) {
 function hit() {
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
+  update();
   taps = taps.filter((t) => now - t < 10000);
   taps.push(now);
   s.best = Math.min(120, Math.max(s.best, taps.length));
-  const { amount, loot } = E.strike(s);
-  fx(s.leader, "+" + rate(amount), true, s.calm);
-  play("hit");
-  if (loot) reward(loot);
+  const hit = E.prepare(s);
+  if (hit.counter) {
+    stopCast();
+    enemyCasting = false;
+  }
+  const delay = windup(hit.hero, hit.finisher || hit.counter, true);
+  pending.push({
+    at: Math.max(Date.now() + delay, pending.at(-1)?.at ?? 0),
+    hit,
+  });
+  if (!delay) update();
   paint();
-  if (s.taps === 8 && s.levels[0] === 0)
-    notice("Hire Kael below for automatic Light");
+  if (s.taps === 5 && s.levels[0] === 1)
+    notice("Upgrade Kael below to earn more Light");
 }
-function reward(loot) {
-  fx(3, "Chest +" + rate(loot), false, s.calm);
+function impact(hit) {
+  const { hero, finisher, loot, dealt, counter, burst } = hit,
+    manual = hit.amount !== undefined;
+  if (!manual || burst) autoCasting = false;
+  const name = counter
+    ? "Counter "
+    : finisher
+      ? E.arts[hero][0] + " "
+      : burst
+        ? "Focus "
+        : "";
+  strikeFx(
+    hero,
+    name + "−" + rate(dealt),
+    !!(finisher || counter || burst),
+    manual,
+  );
+  play("hit", hero);
+  if (finisher || counter) play("note", hero);
+  if (loot) {
+    stopCast();
+    enemyCasting = false;
+    reward(loot);
+  }
+  scene();
+}
+function resetCombat() {
+  pending.length = 0;
+  autoCasting = false;
+  enemyCasting = false;
+  resetEffects();
+  arrival = null;
+  old = -1;
+  last = Date.now();
+}
+function reward(loot, delay = 0) {
+  const before = Math.max(0, old),
+    crossed = Math.floor(before / 6) < E.zone(s);
+  vanish("Chest +" + rate(loot), delay, crossed);
+  arrival = delay;
   play("loot");
-  if (s.kills === 6 && !s.bond)
-    notice("Spirits unlocked · Choose a companion!");
-  else if (s.kills % 24 === 0) notice(E.islands[E.island(s)] + " unlocked!");
+  if (before < 6 && s.kills >= 6 && !s.bond)
+    notice("Spirits unlocked · First Drake scale in Forge!");
+  else if (Math.floor(before / 24) < Math.floor(s.kills / 24))
+    notice(E.islands[E.island(s)] + " unlocked!");
+  else if (crossed) notice("Drake scale earned · Spend it in Forge");
 }
 function askRebirth() {
-  if (!E.gain(s))
-    return notice(fmt(Math.ceil(85000 - s.run)) + " more Light to rebirth");
+  if (!E.gain(s)) return;
   show(
     "rebirth",
     "Begin a new dawn?",
@@ -619,7 +817,11 @@ function askRebirth() {
     ) +
       title(
         "Start over",
-        "Your Light balance, hero levels, stage and forge upgrades will reset.",
+        "Your Light balance, hero levels, stage, scales and forge upgrades will reset. Next rebirth requires " +
+          fmt(E.target(s.tier + 1)[0]) +
+          " Light and " +
+          E.target(s.tier + 1)[1] +
+          " dragons.",
       ) +
       gold("confirm", "Rebirth now") +
       button("close", "Keep playing"),
@@ -633,7 +835,7 @@ function loadFile() {
   file.onchange = async () => {
     try {
       if (file.files[0].size > 50000) throw Error();
-      const val = JSON.parse(await file.files[0].text());
+      const val = E.restore(JSON.parse(await file.files[0].text()));
       if (!E.valid(val)) throw Error();
       imported = val;
       show(
@@ -672,7 +874,19 @@ function act(a, i) {
       qty = i;
       panel();
       break;
-    case "up":
+    case "infuse":
+      if (E.infuse(s, i)) {
+        play("buy");
+        notice(E.paths[i][1] + " · " + E.paths[i][2]);
+      }
+      break;
+    case "refund":
+      E.refund(s);
+      play("note", 1);
+      break;
+    case "up": {
+      const prior = s.levels[i],
+        hire = !prior;
       if (!E.recruit(s, i, qty))
         return notice(
           s.levels[i] === 1800
@@ -680,8 +894,14 @@ function act(a, i) {
             : fmt(Math.ceil(E.price(s, i) - s.light)) + " more Light needed",
         );
       play("buy");
-      if (s.levels[i] === 1) notice(heroes[i][0] + " joined · " + heroes[i][4]);
+      if (hire) {
+        s.leader = i;
+        panel();
+        notice(heroes[i][0] + " joined · Set a new note in Echoes!");
+      } else if (Math.floor(s.levels[i] / 15) > Math.floor(prior / 15))
+        notice(heroes[i][0] + " · Production doubled!");
       break;
+    }
     case "hero":
       show(
         "hero",
@@ -694,11 +914,18 @@ function act(a, i) {
             "Next ×2 milestone",
             "Level " + 15 * (1 + Math.floor(s.levels[i] / 15)),
           ) +
-          "<p>Choose who appears on the field. All hired heroes keep producing Light.</p>" +
-          gold("lead:" + i, "Show " + heroes[i][0]),
+          title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
+          (s.levels[i]
+            ? "<p>Your field leader performs automatic attacks. Strike follows the three notes in Echoes. All hired heroes keep producing Light.</p>" +
+              gold("lead:" + i, "Lead with " + heroes[i][0])
+            : "<p>Hire " +
+              heroes[i][0] +
+              " from Heroes to unlock this technique and add them to Echoes.</p>" +
+              button("close", "Back to Heroes")),
       );
       break;
     case "lead":
+      if (!s.levels[i]) return;
       s.leader = i;
       close();
       panel();
@@ -739,7 +966,7 @@ function act(a, i) {
       giftsPanel();
       break;
     case "note":
-      s.chain[i] = (s.chain[i] + 1) % 3;
+      if (!E.changeNote(s, i)) return;
       panel();
       play("note", s.chain[i]);
       break;
@@ -748,9 +975,16 @@ function act(a, i) {
         "guide",
         "Choose your refrain",
         title(
-          "Solo · three identical notes",
-          "Double that hero’s production.",
+          "Every third tap",
+          "Your heroes attack in order. The last note triggers a special move. Editing a note restarts the phrase.",
         ) +
+          E.arts
+            .map(([name, desc], i) => title(heroes[i][0] + " · " + name, desc))
+            .join("") +
+          title(
+            "Solo · three identical notes",
+            "Double that hero’s production.",
+          ) +
           title(
             "Duet · two matching notes",
             "Boost every tap by 60%, including your echo.",
@@ -774,6 +1008,7 @@ function act(a, i) {
         $("#tip").classList.remove("on");
         close();
         taps = [];
+        resetCombat();
         tab = 0;
         qty = 1;
         panel();
@@ -816,7 +1051,7 @@ function act(a, i) {
               );
             })
             .join("") +
-          data("Current spirit", rate(E.hp(s) - s.progress) + " Light left"),
+          data("Current spirit", rate(E.hp(s) - s.progress) + " HP left"),
       );
       break;
     case "goals":
@@ -852,7 +1087,7 @@ function act(a, i) {
     case "export": {
       const l = document.createElement("a");
       l.href = URL.createObjectURL(
-        new Blob([JSON.stringify({ ...s, time: Date.now() })], {
+        new Blob([JSON.stringify({ ...snapshot(), time: Date.now() })], {
           type: "application/json",
         }),
       );
@@ -870,6 +1105,7 @@ function act(a, i) {
         imported = null;
         saved = true;
         taps = [];
+        resetCombat();
         tab = 0;
         close();
         syncSound();
@@ -882,6 +1118,7 @@ function act(a, i) {
 }
 document.addEventListener("click", (e) => {
   start();
+  if (e.target.closest("#appActions")) return;
   const b = e.target.closest("[data-act]");
   if (b) {
     const [a, n] = b.dataset.act.split(":");
@@ -907,27 +1144,57 @@ document.addEventListener("input", (e) => {
     save();
   }
 });
+function incoming(i, loss) {
+  enemyCasting = false;
+  enemyHit(i, loss);
+  play("enemy");
+  scene();
+}
+function advance(now) {
+  const dt = Math.max(0, (now - last) / 1000);
+  last = now;
+  if (!dt) return;
+  if (dt > 1) {
+    E.tick(s, dt);
+    autoCasting = enemyCasting = false;
+    resetEffects();
+    scene();
+  } else E.tick(s, dt, impact, incoming);
+}
 function update() {
   if (document.hidden) return;
-  const now = Date.now(),
-    dt = Math.max(0, (now - last) / 1000);
-  last = now;
-  const loot = E.tick(s, dt);
-  if (loot) reward(loot);
-  if (now - lastBeat > 1050 && E.stats(s).ps > 0) {
-    lastBeat = now;
-    if (!s.calm && now - performance.timeOrigin - (taps.at(-1) || -2000) > 500)
-      fx(s.chain[s.step], "", false, false);
+  const now = Date.now();
+  while (pending.length && pending[0].at <= now) {
+    const item = pending.shift();
+    advance(item.at);
+    impact(E.land(s, item.hit));
   }
-  paint();
+  advance(now);
+  const until = E.untilAttack(s),
+    enemy = E.threat(s);
+  if (!autoCasting && until <= 0.28 && until <= enemy) {
+    autoCasting = true;
+    windup(s.leader, false, false, until * 1000);
+  }
+  if (!enemyCasting && enemy <= 0.36) {
+    enemyCasting = true;
+    enemyCast(E.spirit(s), enemy * 1000);
+  }
+  if (now - lastPaint >= 90) {
+    paint();
+    lastPaint = now;
+  } else $("#focus").style.width = s.focus * 100 + "%";
   if (now - lastSave > 3000) save();
 }
 window.addEventListener("pagehide", () => {
   if (!document.hidden) save();
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) save();
-  else {
+  if (document.hidden) {
+    s = snapshot();
+    save();
+    resetCombat();
+  } else {
     last = Date.now();
     collect((last - s.time) / 1000);
     paint();
@@ -939,7 +1206,5 @@ panel();
 if (saved) collect((last - s.time) / 1000);
 else notice("Storage unavailable. Use Export to keep your progress.");
 paint();
-animate();
-setInterval(update, 100);
-if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("./sw.js").catch(() => {});
+setupPWA({ show, notice, save });
+setInterval(update, 1000 / 30);
