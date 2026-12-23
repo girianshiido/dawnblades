@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v2.1.0";
+const VERSION = "dawnblades-v2.2.0";
 const assets = [
   "./",
   "index.html",
@@ -13,6 +13,7 @@ const assets = [
   "icon.png",
   "icon512.webp",
   "art/lora.woff",
+  "art/dawn.webp",
   "art/nunito.woff",
 ];
 for (const [type, n] of Object.entries({

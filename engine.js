@@ -42,7 +42,7 @@ export const forge = [
   [
     "loop",
     "Twin Suns",
-    "Double hero output per 25 levels of your weakest hero.",
+    "Double hero output per 25 levels of your weakest hero while all three are conscious.",
     1e8,
     1,
     1,
@@ -141,6 +141,24 @@ export const strength = (s) =>
   Math.round((9 + 5 * zone(s)) * [1, 0.9, 1, 1.15, 1.7, 1.9][spirit(s)]);
 export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
+// Unrecruited heroes never count as casualties.
+export const defeated = (s) => s.rest.every((t) => t > 0);
+export function retry(s) {
+  if (!defeated(s)) return false;
+  // Restart just the encounter. Keep the KO escalation and all purchases.
+  s.wounds.fill(0);
+  s.rest.fill(0);
+  s.progress =
+    s.combo =
+    s.charge =
+    s.boost =
+    s.enemyClock =
+    s.focus =
+    s.pendingPower =
+      0;
+  syncParty(s);
+  return true;
+}
 export function swap(s) {
   for (let j = 1; j <= 2; j++) {
     const i = (s.leader + j) % 3;
@@ -184,7 +202,7 @@ function recover(s, i, dt) {
   syncParty(s);
 }
 export function rally(s) {
-  if (!down(s)) return false;
+  if (!down(s) || defeated(s)) return false;
   const i = firstBack(s);
   if (i < 0) return false;
   recover(s, i, 5);
@@ -374,6 +392,7 @@ export function quote(s, i, qty) {
   return [n, price(s, i, n)];
 }
 export function recruit(s, i, qty) {
+  if (defeated(s)) return false;
   const [n, cost] = quote(s, i, qty);
   if (!n || cost > s.light) return false;
   s.light -= cost;
@@ -444,21 +463,27 @@ export function stats(s) {
     1.45 ** f[1] *
     1.5 ** g[1] *
     (mode === 2 ? 1.25 : 1) *
-    2 ** (f[7] * Math.floor(Math.min(...s.levels) / 25));
-  const each = s.levels.map(
-    (n, i) =>
-      heroes[i][3] *
-      n *
-      2 ** Math.floor(n / 15) *
-      chorus *
-      (mode === 0 && s.chain[0] === i ? 2 : 1),
+    2 **
+      (s.rest.some(Boolean)
+        ? 0
+        : f[7] * Math.floor(Math.min(...s.levels) / 25));
+  const each = s.levels.map((n, i) =>
+    s.rest[i]
+      ? 0
+      : heroes[i][3] *
+        n *
+        2 ** Math.floor(n / 15) *
+        chorus *
+        (mode === 0 && s.chain[0] === i ? 2 : 1),
   );
   const passive = each.reduce((a, b) => a + b, 0);
   const tap =
-    (universal * 2 ** (f[0] + g[0]) + passive * (0.025 + 0.025 * f[2])) *
-    (mode === 1 ? 1.6 : 1) *
-    bonus(s, 0) *
-    power(s, 0);
+    passive === 0
+      ? 0
+      : (universal * 2 ** (f[0] + g[0]) + passive * (0.025 + 0.025 * f[2])) *
+        (mode === 1 ? 1.6 : 1) *
+        bonus(s, 0) *
+        power(s, 0);
   const ghost = ((tap * bonus(s, 2) * s.echo) / 10) * (0.25 + 0.15 * g[2]);
   return {
     each,
@@ -499,7 +524,14 @@ export const threat = (s) =>
   down(s) ? Infinity : enemyPeriod(s) - s.enemyClock;
 export const canCounter = (s) => threat(s) <= 1.25;
 export const period = (s) =>
-  1.35 + 1.05 / (1 + (s.levels[0] + s.levels[1] + s.levels[2] - 1) / 42);
+  1.35 +
+  1.05 /
+    (1 +
+      Math.max(
+        0,
+        s.levels.reduce((sum, n, i) => sum + (s.rest[i] ? 0 : n), 0) - 1,
+      ) /
+        42);
 export const untilAttack = (s) =>
   down(s) ? Infinity : period(s) * (1 - s.focus);
 function discharge(s) {
@@ -535,6 +567,7 @@ export function prepare(s) {
   return hit;
 }
 export function land(s, hit) {
+  if (!hit || !standing(s, hit.hero)) return null;
   const st = stats(s);
   s.charge = Math.min(
     100,
@@ -559,7 +592,7 @@ export function strike(s) {
 }
 
 export function overdrive(s) {
-  if (s.boost > 0 || s.charge < 100) return false;
+  if (down(s) || s.boost > 0 || s.charge < 100) return false;
   s.charge = 0;
   s.boost = 12 + s.gifts[4] * 3;
   return true;
@@ -570,7 +603,7 @@ export function tick(s, dt, onImpact, onEnemy) {
   let left = Math.min(28800, Math.max(0, dt)),
     loot = 0;
   const epsilon = 1e-9;
-  while (left > epsilon) {
+  while (left > epsilon && !defeated(s)) {
     const auto = s.auto && s.gifts[5];
     const cycle = down(s) ? Infinity : period(s);
     const step = Math.min(
@@ -615,6 +648,7 @@ export function tick(s, dt, onImpact, onEnemy) {
       s.enemyClock = 0;
       const blow = wound(s);
       onEnemy?.(spirit(s), loss, blow);
+      if (defeated(s)) break;
     }
     s.beat += step;
     if (s.beat >= 1 - epsilon) {
@@ -631,7 +665,7 @@ export function tick(s, dt, onImpact, onEnemy) {
   return loot;
 }
 export function rebirth(s) {
-  if (!gain(s)) return false;
+  if (defeated(s) || !gain(s)) return false;
   const a = gain(s),
     echo = Math.max(s.best, s.echo),
     shards = s.shards + a;

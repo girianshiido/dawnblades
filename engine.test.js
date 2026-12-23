@@ -13,7 +13,7 @@ test("Kael starts hired, earns Light and upgrades for 8", () => {
   const balance = s.light;
   assert(E.recruit(s, 0, 1));
   assert.equal(s.light, balance - 8);
-  E.tick(s, 40);
+  E.tick(s, 20);
   assert(s.light >= 25);
   const tap = E.stats(s).tap;
   assert(E.buy(s, 0));
@@ -345,7 +345,7 @@ test("KO backoff is individual, stops at 8 minutes, supports Rally and clears on
     E.tick(s, seconds - 5);
     assert(!E.down(s));
     assert.equal(s.progress, progress);
-    assert(s.light > balance);
+    assert.equal(s.light, balance);
     assert.equal(E.health(s, 0), 30);
     assert(E.valid(s));
   }
@@ -369,4 +369,82 @@ test("an eight hour absence respects recovery and matches small ticks", () => {
   assert(Math.abs(s.light - t.light) < 0.001);
   assert(E.valid(s));
   assert(E.valid(t));
+});
+test("a resting reserve earns Light, a KO hero earns none until recovery", () => {
+  const s = E.fresh();
+  s.levels = [1, 1, 1];
+  s.kills = 30;
+  s.wounds = [0, 5, 27];
+  s.rest = [0, 0, 2];
+  assert.deepEqual(E.stats(s).each, [0.7, 3, 0]);
+  E.tick(s, 2);
+  assert.equal(s.light, 7.4);
+  assert.equal(E.stats(s).each[2], 18);
+  E.tick(s, 0.1);
+  assert(Math.abs(s.light - 9.57) < 1e-8);
+});
+test("solo or duo KO allows Rally with no Light even with an echo", () => {
+  for (const size of [1, 2]) {
+    const s = E.fresh();
+    s.echo = 60;
+    for (let i = 0; i < size; i++) {
+      s.levels[i] = 1;
+      s.rest[i] = 8;
+    }
+    assert(!E.defeated(s));
+    assert.equal(E.stats(s).ps, 0);
+    E.tick(s, 2);
+    assert.equal(s.light, 0);
+    assert(E.rally(s));
+    E.tick(s, 1);
+    assert(!E.down(s));
+    assert.equal(s.light, 0);
+    E.tick(s, 1);
+    assert(s.light > 0);
+  }
+});
+test("the third simultaneous KO freezes combat, passive income, timers and purchases", () => {
+  const s = E.fresh();
+  s.levels = [1, 1, 1];
+  s.wounds = [29, 24, 27];
+  s.rest = [0, 50, 45];
+  s.kills = 48;
+  s.enemyClock = E.enemyPeriod(s) - 0.1;
+  s.light = 500;
+  s.charge = 100;
+  s.run = 100000;
+  s.gifts[5] = 1;
+  s.beat = 0.9;
+  const t = structuredClone(s);
+  E.tick(s, 0.1);
+  E.tick(t, 28800);
+  assert.deepEqual(t, s);
+  assert(E.defeated(s));
+  assert.equal(E.stats(s).ps, 0);
+  const frozen = structuredClone(s);
+  assert(!E.rebirth(s));
+  assert(!E.overdrive(s));
+  assert(!E.rally(s));
+  E.tick(s, 200);
+  E.strike(s);
+  assert.deepEqual(s, frozen);
+  assert(E.valid(s));
+  assert(E.retry(s));
+  assert(!E.defeated(s));
+  assert(!E.down(s));
+  assert.equal(s.light, frozen.light);
+  assert.equal(s.progress, 0);
+  assert.equal(s.kills, 48);
+  assert.deepEqual(s.knockouts, frozen.knockouts);
+  assert(!E.retry(s));
+});
+test("a recovery at the instant of impact prevents a team wipe", () => {
+  const s = E.fresh();
+  s.levels = [1, 1, 1];
+  s.wounds = [29, 24, 27];
+  s.rest = [0, 0.1, 15];
+  s.enemyClock = 7;
+  E.tick(s, 0.1);
+  assert(!E.defeated(s));
+  assert.equal(s.leader, 1);
 });

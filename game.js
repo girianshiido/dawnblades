@@ -19,7 +19,17 @@ const write = (q, t) => {
   const a = $(q);
   if (a && a.textContent !== String(t)) a.textContent = t;
 };
-const key = "dawnblades-v1";
+const key = "dawnblades-v1",
+  quickKey = "dawnblades-quick";
+let playing = false,
+  quickTimer;
+function readSlot(name) {
+  try {
+    return E.restore(JSON.parse(localStorage.getItem(name)));
+  } catch {
+    return null;
+  }
+}
 let s = E.fresh(),
   tab = 0,
   qty = 1,
@@ -76,8 +86,9 @@ function snapshot() {
   return copy;
 }
 function save() {
-  if (!saved) return;
+  if (!playing) return;
   s.time = Date.now();
+  if (!saved) return;
   try {
     localStorage.setItem(key, JSON.stringify(snapshot()));
     lastSave = s.time;
@@ -85,6 +96,26 @@ function save() {
     saved = false;
     notice("Storage unavailable. Export your run in Settings.");
   }
+}
+function quickSave() {
+  if (!playing || E.defeated(s)) return;
+  try {
+    localStorage.setItem(
+      quickKey,
+      JSON.stringify({ ...snapshot(), time: Date.now() }),
+    );
+  } catch {
+    return notice("Quick Save failed. Export your run in Settings.");
+  }
+  const el = $("#quickSave");
+  el.classList.add("done");
+  write("#quickSave span", "Saved ✓");
+  clearTimeout(quickTimer);
+  quickTimer = setTimeout(() => {
+    el.classList.remove("done");
+    write("#quickSave span", "Quick Save");
+  }, 1500);
+  play("buy");
 }
 function syncSound() {
   configure(s, started && !document.hidden);
@@ -599,11 +630,11 @@ function paint() {
 const dialog = $("#dialog");
 function show(id, name, html) {
   mode = id;
-  write("h2", name);
+  write("#dialogHead h2", name);
   $("#content").innerHTML = html;
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
-  paint();
+  if (playing) paint();
 }
 function close() {
   mode = "";
@@ -723,13 +754,14 @@ function settings() {
         "Save data",
         button("export", "Export") + button("import", "Import"),
       ) +
+      button("title", "Save & title screen") +
       button("stats", "Statistics") +
       button("help", "How to play") +
       "<p>" +
       (saved
         ? "Saved automatically on this device."
         : "Storage unavailable. Export your save before leaving.") +
-      " Earn up to eight hours of offline Light.</p>",
+      " Earn up to eight hours of offline Light. Game Over stops offline progress.</p>",
   );
 }
 function statsPanel() {
@@ -758,7 +790,7 @@ function help() {
     "How to play",
     title(
       "1 · Strike for Light",
-      "Tap the landscape or press Space. Your team earns Light continuously. Only hits take HP from a spirit. Each win grants a chest, with double rewards from dragons.",
+      "Tap the landscape or press Space. Each conscious hero earns Light continuously. Only hits take HP from a spirit. Each win grants a chest, with double rewards from dragons.",
     ) +
       title(
         "2 · Focus and counters",
@@ -766,7 +798,7 @@ function help() {
       ) +
       title(
         "3 · Switch and recover",
-        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. Light keeps flowing. If everyone is down, Rally shortens the nearest recovery by five seconds.",
+        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. KO heroes produce no Light. With one or two recruits, Rally cuts five seconds off recovery. Three simultaneous KOs end the game. Retry restores the team and restarts the current battle from full HP.",
       ) +
       title(
         "4 · Invest",
@@ -786,6 +818,7 @@ function help() {
 function collect(dt) {
   const before = s.run;
   E.tick(s, dt);
+  if (E.defeated(s)) return gameOver();
   if (dt > 60 && s.run - before >= 1) {
     show(
       "away",
@@ -810,6 +843,7 @@ function hit() {
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   update();
+  if (!playing) return;
   if (E.down(s)) {
     E.rally(s);
     play("note", 1);
@@ -938,13 +972,198 @@ function loadFile() {
       show(
         "invalid",
         "Invalid save",
-        "Choose a Dawnblades JSON save file." + button("settings", "Back"),
+        "Choose a Dawnblades JSON save file." +
+          button(playing ? "settings" : "load", "Back"),
       );
     }
   };
   file.click();
 }
+// The title screen never advances time or writes a save. Only an autosave
+// receives offline earnings. Quick Save is an exact, user-owned snapshot.
+function menu(over = false) {
+  playing = false;
+  close();
+  resetCombat();
+  $("#tip").classList.remove("on");
+  const home = $("#opening");
+  home.append($("#appActions"), $("#tip"));
+  $("main").hidden = true;
+  home.hidden = false;
+  home.classList.toggle("defeat", over);
+  write("#wordmark", over ? "Game Over" : "Dawnblades");
+  home.querySelector("[data-act=new]").hidden = over;
+  home.querySelector("[data-act=retry]").hidden = !over;
+  home.querySelector("[data-act=title]").hidden = !over;
+  $("#result").hidden = !over;
+  if (over)
+    write("#fallen", "Stage " + progress() + " · " + E.spirits[E.spirit(s)]);
+  const resume = !over && !!(readSlot(key) || readSlot(quickKey));
+  for (const b of $$(".commands button"))
+    b.classList.toggle(
+      "primary",
+      b.dataset.act === (over ? "retry" : resume ? "load" : "new"),
+    );
+  $("#wordmark").focus({ preventScroll: true });
+}
+function gameOver() {
+  pending.length = 0;
+  save();
+  menu(true);
+}
+function begin(state, away = false) {
+  close();
+  s = state;
+  clearTimeout(quickTimer);
+  $("#quickSave").classList.remove("done");
+  write("#quickSave span", "Quick Save");
+  tab = 0;
+  qty = 1;
+  taps = [];
+  lead = -1;
+  resetCombat();
+  playing = true;
+  $("#scene").append($("#appActions"), $("#tip"));
+  $("#tip").classList.remove("on");
+  $("#opening").hidden = true;
+  $("main").hidden = false;
+  syncSound();
+  if (E.defeated(s)) return gameOver();
+  panel();
+  if (away) collect((last - s.time) / 1000);
+  else save();
+  if (playing) paint();
+}
+function newRun() {
+  const { music, effects, mute, calm } = s;
+  saved = true;
+  begin({ ...E.fresh(), music, effects, mute, calm });
+}
+function chooseNew() {
+  let exists = true;
+  try {
+    exists = localStorage.getItem(key) !== null;
+  } catch {}
+  if (!exists) return newRun();
+  show(
+    "new",
+    "New Game",
+    title(
+      "Start from the beginning?",
+      "Your autosave, including Rebirth gifts, will be replaced. Your Quick Save will stay intact.",
+    ) +
+      gold("startnew", "Start New Game") +
+      button("close", "Cancel"),
+  );
+}
+function slot(name, label) {
+  const state = readSlot(name);
+  if (!state)
+    return (
+      '<div class="slot empty"><b>' + label + "</b><small>Empty</small></div>"
+    );
+  const date = new Date(state.time);
+  const stamp = Number.isFinite(date.getTime())
+    ? date.toLocaleString("en-GB", {
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
+  const roster = state.levels
+    .map((n, i) =>
+      n ? '<img alt="' + heroes[i][0] + '" src="art/face' + i + '.webp">' : "",
+    )
+    .join("");
+  const details = E.defeated(state)
+    ? "Retry battle at full HP"
+    : name === key
+      ? "Includes offline progress"
+      : "Resume at the saved moment";
+  return button(
+    name === key ? "autoLoad" : "quickLoad",
+    "<span><b>" +
+      label +
+      "</b> · " +
+      stamp +
+      '</span><span class="faces">' +
+      roster +
+      "</span><strong>Run " +
+      (state.runs + 1) +
+      " · Stage " +
+      (E.zone(state) + 1) +
+      " · " +
+      fmt(state.light) +
+      " Light</strong><small>" +
+      details +
+      "</small>",
+    "slot",
+  );
+}
+function loadMenu() {
+  show(
+    "load",
+    "Load Game",
+    slot(key, "Autosave") +
+      slot(quickKey, "Quick Save") +
+      "<p>Loading a game replaces your autosave. Only the Quick Save button writes to the quick slot.</p>" +
+      button("import", "Import file") +
+      button("close", "Back"),
+  );
+}
+function resume(name) {
+  const state = readSlot(name);
+  if (!state) {
+    loadMenu();
+    return;
+  }
+  saved = true;
+  const retry = E.retry(state);
+  begin(state, name === key && !retry);
+}
 function act(a, i) {
+  switch (a) {
+    case "title":
+      if (playing) {
+        save();
+        if (!saved) {
+          close();
+          notice("Export your run before leaving.");
+          return;
+        }
+      }
+      return menu();
+    case "new":
+      return chooseNew();
+    case "startnew":
+      return newRun();
+    case "load":
+      return loadMenu();
+    case "autoLoad":
+      return resume(key);
+    case "quickLoad":
+      return resume(quickKey);
+    case "retry":
+      if (E.retry(s)) begin(s);
+      return;
+    case "quick":
+      return quickSave();
+    case "close":
+      return close();
+    case "import":
+      return loadFile();
+    case "replace":
+      if (imported) {
+        const state = imported;
+        imported = null;
+        saved = true;
+        begin(state);
+      }
+      return;
+  }
+  if (!playing) return;
+
   switch (a) {
     case "strike":
       return hit();
@@ -1007,7 +1226,7 @@ function act(a, i) {
           ) +
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
           (s.levels[i]
-            ? "<p>Tap the Focus bar to switch leaders. Reserves heal 2% HP per second. Knocked-out allies keep producing Light and return at full HP.</p>" +
+            ? "<p>Tap the Focus bar to switch leaders. Reserves heal 2% HP per second. KO allies produce no Light until they return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
             : "<p>Hire " +
               heroes[i][0] +
@@ -1176,9 +1395,6 @@ function act(a, i) {
       s.mute = !s.mute;
       syncSound();
       break;
-    case "close":
-      close();
-      break;
     case "stats":
       statsPanel();
       break;
@@ -1197,22 +1413,6 @@ function act(a, i) {
       setTimeout(() => URL.revokeObjectURL(l.href), 5000);
       break;
     }
-    case "import":
-      loadFile();
-      break;
-    case "replace":
-      if (imported) {
-        s = imported;
-        imported = null;
-        saved = true;
-        taps = [];
-        resetCombat();
-        tab = 0;
-        close();
-        syncSound();
-        panel();
-      }
-      break;
   }
   paint();
   save();
@@ -1227,7 +1427,7 @@ document.addEventListener("click", (e) => {
   } else if (e.target.closest("#scene") && !dialog.open) hit();
 });
 document.addEventListener("keydown", (e) => {
-  if (dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!playing || dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
   if (
     e.code === "Space" &&
     (!e.target.matches("button") || e.target.id === "strike")
@@ -1248,7 +1448,7 @@ document.addEventListener("input", (e) => {
 function incoming(i, loss, blow) {
   enemyCasting = false;
   enemyHit(i, blow);
-  if (blow.ko) {
+  if (blow.ko && !E.defeated(s)) {
     autoCasting = false;
     const name = heroes[blow.victim][0];
     notice(
@@ -1272,16 +1472,20 @@ function advance(now) {
     resetEffects();
     scene();
   } else E.tick(s, dt, impact, incoming);
+  if (E.defeated(s)) gameOver();
 }
 function update() {
-  if (document.hidden) return;
+  if (!playing || document.hidden) return;
   const now = Date.now();
   while (pending.length && pending[0].at <= now) {
     const item = pending.shift();
     advance(item.at);
-    impact(E.land(s, item.hit));
+    if (!playing) return;
+    const landed = E.land(s, item.hit);
+    if (landed) impact(landed);
   }
   advance(now);
+  if (!playing) return;
   const until = E.untilAttack(s),
     enemy = E.threat(s);
   if (!autoCasting && until <= 0.28 && until <= enemy) {
@@ -1302,6 +1506,10 @@ window.addEventListener("pagehide", () => {
   if (!document.hidden) save();
 });
 document.addEventListener("visibilitychange", () => {
+  if (!playing) {
+    syncSound();
+    return;
+  }
   if (document.hidden) {
     s = snapshot();
     save();
@@ -1309,14 +1517,11 @@ document.addEventListener("visibilitychange", () => {
   } else {
     last = Date.now();
     collect((last - s.time) / 1000);
-    paint();
+    if (playing) paint();
   }
   syncSound();
 });
 syncSound();
-panel();
-if (saved) collect((last - s.time) / 1000);
-else notice("Storage unavailable. Use Export to keep your progress.");
-paint();
+menu();
 setupPWA({ show, notice, save });
 setInterval(update, 1000 / 30);

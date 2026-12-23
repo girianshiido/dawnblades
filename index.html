@@ -16,7 +16,7 @@
     <link rel="apple-touch-icon" href="icon.png" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="style.css" />
-    <link rel="preload" as="image" href="art/sky0.webp" />
+    <link rel="preload" as="image" href="art/dawn.webp" />
   </head>
   <body>
     <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
@@ -35,13 +35,56 @@
         </linearGradient>
       </defs>
     </svg>
-    <main>
+    <section id="opening" aria-labelledby="wordmark">
+      <div class="artwork"></div>
+      <div class="menu">
+        <div class="insignia">
+          <div class="crest" aria-hidden="true">
+            <span data-icon="wing"></span>
+          </div>
+          <h1 id="wordmark" tabindex="-1">Dawnblades</h1>
+          <div class="filigree" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+        <div id="result" hidden>
+          <strong id="fallen"></strong>
+          <p>All three heroes are KO.</p>
+        </div>
+        <div class="commands">
+          <button data-act="retry" hidden>Retry Battle</button>
+          <button data-act="new">New Game</button>
+          <button data-act="load">Load Game</button>
+          <button data-act="title" hidden>Title Screen</button>
+        </div>
+      </div>
+      <small class="version">v2.2.0</small>
+    </section>
+    <main hidden>
       <section id="scene">
         <div id="sky"></div>
         <div id="dust"></div>
         <header>
           <div class="brand">
-            <span data-icon="wing"></span><b>Dawnblades</b>
+            <button
+              data-act="title"
+              title="Save and return to title"
+              aria-label="Save and return to title"
+            >
+              <span data-icon="wing"></span><b>Dawnblades</b>
+            </button>
+            <button id="quickSave" data-act="quick" aria-label="Quick Save">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-linejoin="round"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4 3h12l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v6h9V3M7 21v-8h10v8M13 5v2"
+                /></svg
+              ><span>Quick Save</span>
+            </button>
           </div>
           <button
             id="wallet"
