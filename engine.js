@@ -143,22 +143,9 @@ export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
 // Unrecruited heroes never count as casualties.
 export const defeated = (s) => s.rest.every((t) => t > 0);
-export function retry(s) {
-  if (!defeated(s)) return false;
-  // Restart just the encounter. Keep the KO escalation and all purchases.
-  s.wounds.fill(0);
-  s.rest.fill(0);
-  s.progress =
-    s.combo =
-    s.charge =
-    s.boost =
-    s.enemyClock =
-    s.focus =
-    s.pendingPower =
-      0;
-  syncParty(s);
-  return true;
-}
+// A save from an older release can already contain three KOs.
+// It is a valid record of defeat, but never a playable save.
+export const playable = (s) => !!s && !defeated(s);
 export function swap(s) {
   for (let j = 1; j <= 2; j++) {
     const i = (s.leader + j) % 3;

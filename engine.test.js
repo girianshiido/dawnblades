@@ -429,14 +429,8 @@ test("the third simultaneous KO freezes combat, passive income, timers and purch
   E.strike(s);
   assert.deepEqual(s, frozen);
   assert(E.valid(s));
-  assert(E.retry(s));
-  assert(!E.defeated(s));
-  assert(!E.down(s));
-  assert.equal(s.light, frozen.light);
-  assert.equal(s.progress, 0);
-  assert.equal(s.kills, 48);
-  assert.deepEqual(s.knockouts, frozen.knockouts);
-  assert(!E.retry(s));
+  assert(!E.playable(E.restore(structuredClone(s))));
+  assert.deepEqual(s, frozen);
 });
 test("a recovery at the instant of impact prevents a team wipe", () => {
   const s = E.fresh();
@@ -447,4 +441,41 @@ test("a recovery at the instant of impact prevents a team wipe", () => {
   E.tick(s, 0.1);
   assert(!E.defeated(s));
   assert.equal(s.leader, 1);
+});
+
+test("loading the last live snapshot retains all wounds, combat timers and enemy damage", () => {
+  const s = E.fresh();
+  Object.assign(s, {
+    levels: [4, 3, 2],
+    wounds: [47, 32, 32],
+    rest: [0, 59, 46],
+    knockouts: [1, 1, 1],
+    kills: 4,
+    progress: 35,
+    enemyClock: 7.7,
+    focus: 0.25,
+    charge: 35,
+    light: 1389,
+    pattern: [0, 1, 2],
+  });
+  E.syncParty(s);
+  const saved = JSON.stringify(s);
+  E.tick(s, 28800);
+  assert(E.defeated(s));
+  const loaded = E.restore(JSON.parse(saved));
+  assert(E.playable(loaded));
+  assert.deepEqual(loaded, JSON.parse(saved));
+  assert.equal(E.health(loaded, 0), 1);
+  assert.equal(E.hp(loaded) - loaded.progress, 55);
+  assert(E.canCounter(loaded));
+  assert(E.strike(loaded).counter);
+  E.tick(loaded, 0.2);
+  assert(E.playable(loaded));
+});
+test("a smaller party can reload and Rally, but no save means no continuation", () => {
+  const s = E.fresh();
+  s.rest[0] = 10;
+  assert(E.playable(s));
+  assert(E.rally(s));
+  assert(!E.playable(null));
 });

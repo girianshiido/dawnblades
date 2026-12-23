@@ -20,8 +20,26 @@ const write = (q, t) => {
   if (a && a.textContent !== String(t)) a.textContent = t;
 };
 const key = "dawnblades-v1",
-  quickKey = "dawnblades-quick";
+  quickKey = "dawnblades-quick",
+  defeatKey = "dawnblades-defeat";
+// Tag the exact autosave that preceded a defeat. Replaying the same offline
+// interval on load would kill the party again before the first input.
+let defeatedAt;
+try {
+  defeatedAt = localStorage.getItem(defeatKey);
+} catch {}
+function isLastSave(state) {
+  return String(state.time) === defeatedAt;
+}
+function markDefeat() {
+  defeatedAt = String(s.time);
+  try {
+    localStorage.setItem(defeatKey, defeatedAt);
+  } catch {}
+}
+
 let playing = false,
+  waitingForCounter = false,
   quickTimer;
 function readSlot(name) {
   try {
@@ -86,12 +104,17 @@ function snapshot() {
   return copy;
 }
 function save() {
-  if (!playing) return;
+  if (!playing || !E.playable(s)) return;
   s.time = Date.now();
   if (!saved) return;
   try {
     localStorage.setItem(key, JSON.stringify(snapshot()));
     lastSave = s.time;
+    if (waitingForCounter) markDefeat();
+    else if (defeatedAt) {
+      defeatedAt = null;
+      localStorage.removeItem(defeatKey);
+    }
   } catch {
     saved = false;
     notice("Storage unavailable. Export your run in Settings.");
@@ -405,9 +428,11 @@ function scene() {
   $("#foe").classList.toggle("warning", warning);
   write(
     "#monster",
-    warning
-      ? "Counter! " + E.threat(s).toFixed(1) + "s"
-      : E.spirits[E.spirit(s)],
+    waitingForCounter
+      ? "Tap Counter"
+      : warning
+        ? "Counter! " + E.threat(s).toFixed(1) + "s"
+        : E.spirits[E.spirit(s)],
   );
   write("#life", rate(Math.max(0.01, life)) + " HP");
   const down = E.down(s),
@@ -798,7 +823,7 @@ function help() {
       ) +
       title(
         "3 · Switch and recover",
-        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. KO heroes produce no Light. With one or two recruits, Rally cuts five seconds off recovery. Three simultaneous KOs end the game. Retry restores the team and restarts the current battle from full HP.",
+        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. KO heroes produce no Light. With one or two recruits, Rally cuts five seconds off recovery. Three simultaneous KOs end the game. Use Load Game to return to a previous save. Wounds and KO timers are preserved.",
       ) +
       title(
         "4 · Invest",
@@ -842,7 +867,11 @@ function collect(dt) {
 function hit() {
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
-  update();
+  if (waitingForCounter) {
+    waitingForCounter = false;
+    last = Date.now();
+    $("#tip").classList.remove("on");
+  } else update();
   if (!playing) return;
   if (E.down(s)) {
     E.rally(s);
@@ -953,6 +982,15 @@ function loadFile() {
       if (file.files[0].size > 50000) throw Error();
       const val = E.restore(JSON.parse(await file.files[0].text()));
       if (!E.valid(val)) throw Error();
+      if (!E.playable(val)) {
+        show(
+          "lost",
+          "Game Over",
+          "This save already contains three KOs. Choose an earlier save." +
+            button(playing ? "settings" : "load", "Back"),
+        );
+        return;
+      }
       imported = val;
       show(
         "import",
@@ -993,25 +1031,33 @@ function menu(over = false) {
   home.classList.toggle("defeat", over);
   write("#wordmark", over ? "Game Over" : "Dawnblades");
   home.querySelector("[data-act=new]").hidden = over;
-  home.querySelector("[data-act=retry]").hidden = !over;
   home.querySelector("[data-act=title]").hidden = !over;
   $("#result").hidden = !over;
   if (over)
     write("#fallen", "Stage " + progress() + " · " + E.spirits[E.spirit(s)]);
-  const resume = !over && !!(readSlot(key) || readSlot(quickKey));
+  const resume =
+    over || E.playable(readSlot(key)) || E.playable(readSlot(quickKey));
   for (const b of $$(".commands button"))
-    b.classList.toggle(
-      "primary",
-      b.dataset.act === (over ? "retry" : resume ? "load" : "new"),
-    );
+    b.classList.toggle("primary", b.dataset.act === (resume ? "load" : "new"));
   $("#wordmark").focus({ preventScroll: true });
 }
 function gameOver() {
   pending.length = 0;
-  save();
+  markDefeat();
   menu(true);
 }
+function lastCounter(state) {
+  return (
+    E.canCounter(state) &&
+    state.rest.filter((t) => t > E.threat(state)).length === 2 &&
+    E.health(state, state.leader) <= E.strength(state)
+  );
+}
 function begin(state, away = false) {
+  if (!E.playable(state)) return loadMenu();
+  // Give the player time to act if the saved instant is the last
+  // counter window. Do not rewind the enemy clock or grant health.
+  waitingForCounter = !away && lastCounter(state);
   close();
   s = state;
   clearTimeout(quickTimer);
@@ -1028,11 +1074,11 @@ function begin(state, away = false) {
   $("#opening").hidden = true;
   $("main").hidden = false;
   syncSound();
-  if (E.defeated(s)) return gameOver();
   panel();
   if (away) collect((last - s.time) / 1000);
   else save();
   if (playing) paint();
+  if (waitingForCounter) notice("Paused · Tap Counter to resume");
 }
 function newRun() {
   const { music, effects, mute, calm } = s;
@@ -1062,6 +1108,13 @@ function slot(name, label) {
     return (
       '<div class="slot empty"><b>' + label + "</b><small>Empty</small></div>"
     );
+  if (!E.playable(state)) {
+    return (
+      '<div class="slot empty"><b>' +
+      label +
+      "</b><small>Game Over · Three KOs</small></div>"
+    );
+  }
   const date = new Date(state.time);
   const stamp = Number.isFinite(date.getTime())
     ? date.toLocaleString("en-GB", {
@@ -1076,11 +1129,12 @@ function slot(name, label) {
       n ? '<img alt="' + heroes[i][0] + '" src="art/face' + i + '.webp">' : "",
     )
     .join("");
-  const details = E.defeated(state)
-    ? "Retry battle at full HP"
-    : name === key
-      ? "Includes offline progress"
-      : "Resume at the saved moment";
+  const details =
+    name === quickKey
+      ? "Resume at the saved moment"
+      : isLastSave(state)
+        ? "Before Game Over · Saved HP and timers"
+        : "Includes offline progress";
   return button(
     name === key ? "autoLoad" : "quickLoad",
     "<span><b>" +
@@ -1114,13 +1168,12 @@ function loadMenu() {
 }
 function resume(name) {
   const state = readSlot(name);
-  if (!state) {
+  if (!E.playable(state)) {
     loadMenu();
     return;
   }
   saved = true;
-  const retry = E.retry(state);
-  begin(state, name === key && !retry);
+  begin(state, name === key && !isLastSave(state));
 }
 function act(a, i) {
   switch (a) {
@@ -1144,9 +1197,6 @@ function act(a, i) {
       return resume(key);
     case "quickLoad":
       return resume(quickKey);
-    case "retry":
-      if (E.retry(s)) begin(s);
-      return;
     case "quick":
       return quickSave();
     case "close":
@@ -1476,6 +1526,11 @@ function advance(now) {
 }
 function update() {
   if (!playing || document.hidden) return;
+  if (waitingForCounter) {
+    if (lastCounter(s)) return;
+    waitingForCounter = false;
+    last = Date.now();
+  }
   const now = Date.now();
   while (pending.length && pending[0].at <= now) {
     const item = pending.shift();
@@ -1516,7 +1571,7 @@ document.addEventListener("visibilitychange", () => {
     resetCombat();
   } else {
     last = Date.now();
-    collect((last - s.time) / 1000);
+    if (!waitingForCounter) collect((last - s.time) / 1000);
     if (playing) paint();
   }
   syncSound();
