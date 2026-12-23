@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#111b39" />
+    <title>Dawnblades — An incremental sky adventure</title>
+    <meta
+      name="description"
+      content="Gather Light, empower your heroes and let echoes of past lives play alongside you. An incremental game in the skies."
+    />
+    <link rel="icon" href="icon.png" />
+    <link rel="apple-touch-icon" href="icon.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="preload" as="image" href="art/sky0.webp" />
+  </head>
+  <body>
+    <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
+      <defs>
+        <linearGradient id="gold" x2="0.35" y2="1">
+          <stop stop-color="#fffdd5" />
+          <stop offset=".42" stop-color="#ffe882" />
+          <stop offset=".69" stop-color="#ffa621" />
+          <stop offset="1" stop-color="#fff798" />
+        </linearGradient>
+        <linearGradient id="ice" x2="0.45" y2="1">
+          <stop stop-color="#fff" />
+          <stop offset=".38" stop-color="#acdafa" />
+          <stop offset=".5" stop-color="#fff" />
+          <stop offset="1" stop-color="#567ba5" />
+        </linearGradient>
+      </defs>
+    </svg>
+    <main>
+      <section id="scene">
+        <div id="sky"></div>
+        <div id="dust"></div>
+        <header>
+          <div class="brand">
+            <span data-icon="wing"></span><b>Dawnblades</b>
+          </div>
+          <button
+            id="wallet"
+            data-act="stats"
+            aria-label="Light and statistics"
+          >
+            <span data-icon="sun"></span><span id="light">0</span
+            ><small id="income">+0 / sec</small>
+          </button>
+          <div class="tools">
+            <button id="stones" data-act="gifts" aria-label="Dawn Crystals">
+              <span data-icon="crystal"></span><b id="gems">0</b></button
+            ><button id="sound" data-act="sound" aria-label="Sound"></button
+            ><button
+              data-icon="settings"
+              data-act="settings"
+              aria-label="Settings"
+            ></button>
+          </div>
+        </header>
+        <button id="place" data-act="map">
+          <small id="stage"></small><b id="isle"></b><span id="trail"></span>
+        </button>
+        <button id="quests" data-act="goals">
+          <span data-icon="scroll"></span><span>Goals</span>
+        </button>
+        <button
+          id="spirits"
+          data-act="spirits"
+          aria-label="Spirit bonds"
+          hidden
+        >
+          <img src="art/m0.webp" alt="" /><span>Spirits</span>
+        </button>
+        <div id="ground">
+          <img id="pet" hidden alt="" />
+          <div id="player" class="actor">
+            <img id="hero" src="art/h0.webp" alt="Kael" draggable="false" />
+          </div>
+          <div id="foe" class="actor">
+            <div id="health">
+              <b id="monster"></b>
+              <div class="bar"><i id="hp"></i></div>
+            </div>
+            <img id="mob" src="art/m0.webp" alt="" draggable="false" />
+          </div>
+        </div>
+        <canvas id="effects"></canvas>
+        <div id="controls">
+          <button id="strike" data-act="strike">
+            <span data-icon="sword"></span>Strike<span id="tapgain"></span>
+          </button>
+          <button id="burst" data-act="boost">
+            <span data-icon="bolt"></span><span id="boostlabel">Overdrive</span
+            ><span class="bar"><i id="charge"></i></span>
+          </button>
+        </div>
+        <div id="tip" role="status"></div>
+      </section>
+      <section id="deck">
+        <nav></nav>
+        <div id="panel"></div>
+      </section>
+    </main>
+    <dialog id="dialog">
+      <div id="dialogHead">
+        <h2></h2>
+        <button data-icon="close" data-act="close" aria-label="Close"></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <audio id="theme" src="morning.mp3" preload="none" loop></audio>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+{
+  "name": "Dawnblades",
+  "short_name": "Dawnblades",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b152d",
+  "theme_color": "#111b39",
+  "icons": [
+    { "src": "icon.png", "type": "image/png", "sizes": "192x192" },
+    { "src": "icon512.webp", "type": "image/webp", "sizes": "512x512" }
+  ]
+}
