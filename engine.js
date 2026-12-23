@@ -88,6 +88,7 @@ export const fmt = (n) => {
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 export const fresh = () => ({
   v: 2,
+  ...vitalState(),
   light: 0,
   run: 0,
   total: 0,
@@ -129,16 +130,82 @@ export const fresh = () => ({
   mute: false,
   calm: false,
 });
-// Save the requested refrain separately, so a new run never plays a locked hero.
+function vitalState() {
+  return { wounds: [0, 0, 0], rest: [0, 0, 0], knockouts: [0, 0, 0] };
+}
+export const maxHP = (s, i) =>
+  s.levels[i] ? [30, 24, 27][i] + (s.levels[i] - 1) * [6, 4, 5][i] : 0;
+export const health = (s, i) =>
+  s.rest[i] ? 0 : Math.max(0, maxHP(s, i) - Math.ceil(s.wounds[i] - 1e-8));
+export const strength = (s) =>
+  Math.round((9 + 5 * zone(s)) * [1, 0.9, 1, 1.15, 1.7, 1.9][spirit(s)]);
+export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
+export const down = (s) => !standing(s, s.leader);
+export function swap(s) {
+  for (let j = 1; j <= 2; j++) {
+    const i = (s.leader + j) % 3;
+    if (standing(s, i)) {
+      s.leader = i;
+      syncParty(s);
+      return true;
+    }
+  }
+  return false;
+}
+export const koTime = (count) => 60 * 2 ** Math.min(3, count);
+export function firstBack(s) {
+  return s.rest.reduce(
+    (first, time, i) =>
+      time > 0 && (first < 0 || time < s.rest[first]) ? i : first,
+    -1,
+  );
+}
+// The saved pattern never changes when a wounded party member needs a substitute.
 export function syncParty(s) {
   if (!s.levels[s.leader]) s.leader = 0;
-  s.chain = s.pattern.map((i) => (s.levels[i] ? i : 0));
+  if (down(s)) {
+    const next = s.levels.findIndex((_, i) => standing(s, i));
+    if (next >= 0) s.leader = next;
+  }
+  s.chain = s.pattern.map((i) =>
+    !s.levels[i]
+      ? standing(s, 0)
+        ? 0
+        : s.leader
+      : standing(s, i) || down(s)
+        ? i
+        : s.leader,
+  );
+}
+function recover(s, i, dt) {
+  s.rest[i] = Math.max(0, s.rest[i] - dt);
+  if (s.rest[i] > 1e-9) return;
+  s.wounds[i] = s.rest[i] = 0;
+  syncParty(s);
+}
+export function rally(s) {
+  if (!down(s)) return false;
+  const i = firstBack(s);
+  if (i < 0) return false;
+  recover(s, i, 5);
+  return true;
+}
+function wound(s) {
+  const victim = s.leader,
+    amount = strength(s);
+  s.wounds[victim] = Math.min(maxHP(s, victim), s.wounds[victim] + amount);
+  const ko = !health(s, victim);
+  if (ko) {
+    s.rest[victim] = koTime(s.knockouts[victim]++);
+    syncParty(s);
+  }
+  return { victim, amount, ko };
 }
 export function changeNote(s, slot) {
   const current = s.chain[slot];
   for (let n = 1; n < 3; n++) {
     const id = (current + n) % 3;
-    if (s.levels[id]) {
+    if (standing(s, id)) {
       s.pattern[slot] = id;
       syncParty(s);
       s.combo = 0;
@@ -149,11 +216,12 @@ export function changeNote(s, slot) {
 }
 export function restore(raw) {
   if (!raw) return null;
-  let s = raw;
+  let s = { ...vitalState(), ...raw };
   if (raw.v === 1) {
     if (!Array.isArray(raw.levels)) return null;
     s = {
       ...raw,
+      ...vitalState(),
       // Old runs shared a fixed target. Align veterans with their deepest stage.
       tier: Math.min(
         raw.runs,
@@ -186,7 +254,14 @@ export function valid(s) {
       Array.isArray(v) &&
       (!Array.isArray(x) ||
         (v.length && v.length !== x.length) ||
-        !x.every((n) => Number.isSafeInteger(n) && n >= 0))
+        !x.every(
+          (n) =>
+            (k === "rest"
+              ? Number.isFinite(n) && n <= 480
+              : k === "wounds"
+                ? Number.isFinite(n)
+                : Number.isSafeInteger(n)) && n >= 0,
+        ))
     )
       return false;
   }
@@ -203,6 +278,13 @@ export function valid(s) {
       s.runs,
       s.tier,
     ].every(Number.isSafeInteger) &&
+    s.wounds.every((v, i) =>
+      !s.levels[i]
+        ? !v && !s.rest[i]
+        : s.rest[i]
+          ? v <= maxHP(s, i)
+          : v < maxHP(s, i),
+    ) &&
     s.tier <= s.runs &&
     s.levels[0] >= 1 &&
     s.pattern.every((i) => i < 3) &&
@@ -413,11 +495,13 @@ function earn(s, amount) {
   s.total = cap(s.total + amount);
 }
 export const enemyPeriod = (s) => [7.1, 5.6, 6.3, 6.8, 7.8, 5.2][spirit(s)];
-export const threat = (s) => enemyPeriod(s) - s.enemyClock;
+export const threat = (s) =>
+  down(s) ? Infinity : enemyPeriod(s) - s.enemyClock;
 export const canCounter = (s) => threat(s) <= 1.25;
 export const period = (s) =>
   1.35 + 1.05 / (1 + (s.levels[0] + s.levels[1] + s.levels[2] - 1) / 42);
-export const untilAttack = (s) => period(s) * (1 - s.focus);
+export const untilAttack = (s) =>
+  down(s) ? Infinity : period(s) * (1 - s.focus);
 function discharge(s) {
   const power = s.pendingPower;
   s.focus = Math.max(0, s.focus - 1);
@@ -435,6 +519,7 @@ export function nextStrike(s, st = stats(s)) {
 }
 // Reserve the note and parry on input. Resolve Light, Focus and HP at contact.
 export function prepare(s) {
+  if (down(s)) return null;
   const hit = nextStrike(s);
   s.taps++;
   s.combo = (s.combo + 1) % 3;
@@ -442,6 +527,10 @@ export function prepare(s) {
   if (hit.counter) {
     s.enemyClock = 0;
     s.counters++;
+    s.wounds[s.leader] = Math.max(
+      0,
+      s.wounds[s.leader] - Math.ceil(maxHP(s, s.leader) * 0.2),
+    );
   }
   return hit;
 }
@@ -462,6 +551,10 @@ export function land(s, hit) {
   return { ...hit, burst, dealt, loot: damage(s, dealt, st) };
 }
 export function strike(s) {
+  if (down(s)) {
+    rally(s);
+    return null;
+  }
   return land(s, prepare(s));
 }
 
@@ -479,20 +572,28 @@ export function tick(s, dt, onImpact, onEnemy) {
   const epsilon = 1e-9;
   while (left > epsilon) {
     const auto = s.auto && s.gifts[5];
-    const cycle = period(s);
+    const cycle = down(s) ? Infinity : period(s);
     const step = Math.min(
       left,
       s.boost || Infinity,
       auto ? 1 - s.beat : Infinity,
       cycle * (1 - s.focus),
       threat(s),
+      s.rest[0] || Infinity,
+      s.rest[1] || Infinity,
+      s.rest[2] || Infinity,
     );
     const st = stats(s);
     if (s.boost === 0) s.peak = Math.max(s.peak, st.ps);
     earn(s, st.ps * step);
     s.pendingPower = cap(s.pendingPower + st.ps * step);
     s.focus += step / cycle;
-    s.enemyClock += step;
+    if (!down(s)) s.enemyClock += step;
+    for (let i = 0; i < 3; i++) {
+      if (s.rest[i]) recover(s, i, step);
+      else if (i !== s.leader && s.wounds[i])
+        s.wounds[i] = Math.max(0, s.wounds[i] - step * maxHP(s, i) * 0.02);
+    }
     s.charge = Math.min(
       100,
       s.charge + step * bonus(s, 3) * (1 + 0.3 * s.items[4]),
@@ -512,7 +613,8 @@ export function tick(s, dt, onImpact, onEnemy) {
       );
       s.focus -= loss;
       s.enemyClock = 0;
-      onEnemy?.(spirit(s), loss);
+      const blow = wound(s);
+      onEnemy?.(spirit(s), loss, blow);
     }
     s.beat += step;
     if (s.beat >= 1 - epsilon) {
@@ -537,6 +639,7 @@ export function rebirth(s) {
     ...s,
     shards,
     echo,
+    ...vitalState(),
     runs: s.runs + 1,
     tier: s.tier + 1,
     earned: s.earned + a,

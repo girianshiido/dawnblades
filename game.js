@@ -34,6 +34,12 @@ let s = E.fresh(),
   saved = true,
   started = false;
 const { fmt, rate, heroes, forge, gifts, goals } = E;
+const clock = (duration) =>
+  Math.floor(Math.ceil(duration) / 60) +
+  ":" +
+  String(Math.ceil(duration) % 60).padStart(2, "0");
+const healthy = () => s.levels.filter((_, i) => E.standing(s, i)).length;
+const hpText = (i) => E.health(s, i) + "/" + E.maxHP(s, i);
 const nav = ["Heroes", "Forge", "Echoes", "Rebirth"];
 const coin = icon("sun"),
   gem = icon("crystal");
@@ -128,7 +134,9 @@ function heroesPanel() {
           i +
           '.webp" alt=""><span>' +
           icon(i === s.leader ? "wing" : "star") +
-          "</span></button>" +
+          '</span><b id="vital' +
+          i +
+          '" class="vital"></b></button>' +
           '<div class="details"><b>' +
           name +
           '<small id="level' +
@@ -214,7 +222,7 @@ function forgePanel() {
   );
 }
 function echoPanel() {
-  const count = s.levels.filter(Boolean).length;
+  const count = healthy();
   const [tech, desc] = E.arts[s.chain[2]];
   const [name, effect] = E.refrain(s.chain);
   return (
@@ -224,9 +232,11 @@ function echoPanel() {
         title(
           "Refrain · <em>" + name + "</em>",
           effect +
-            (count === 1
-              ? ". Hire another hero to change the notes."
-              : ". Tap a portrait to change the order."),
+            (s.rest.some(Boolean)
+              ? ". Allies cover missing notes until recovery."
+              : count === 1
+                ? ". Hire another hero to change the notes."
+                : ". Tap a portrait to change the order."),
         ),
         button("guide", "All refrains"),
       ) +
@@ -369,9 +379,36 @@ function scene() {
       : E.spirits[E.spirit(s)],
   );
   write("#life", rate(Math.max(0.01, life)) + " HP");
-  write("#verb", warning ? "Counter" : "Strike");
+  const down = E.down(s),
+    swap = healthy() > 1;
+  write("#verb", down ? "Rally" : warning ? "Counter" : "Strike");
+  $("#player").classList.toggle("ko", down);
+  $("#strike").classList.toggle("rally", down);
+  $("#focusHud").disabled = !swap;
+  $("#focusHud").title = swap
+    ? "Switch leader · Reserves recover 2% HP per second"
+    : "";
+  $("#focusHud").classList.toggle(
+    "danger",
+    E.health(s, lead) <= E.maxHP(s, lead) * 0.3,
+  );
+  write(
+    "#focusName",
+    down
+      ? "KO · " + clock(s.rest[E.firstBack(s)])
+      : "♥ " + hpText(lead) + " · Focus" + (swap ? " ↻" : ""),
+  );
+  $("#focusHud").ariaLabel = down
+    ? "Knocked out"
+    : heroes[lead][0] +
+      " " +
+      hpText(lead) +
+      " HP. Focus " +
+      Math.floor(s.focus * 100) +
+      "%." +
+      (swap ? " Switch leader." : "");
   $("#strike").classList.toggle("counter", warning);
-  write("#focusName", "Focus · " + Math.floor(s.focus * 100) + "%");
+
   $("#focus").style.width = s.focus * 100 + "%";
   $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
   $("#health").ariaLabel =
@@ -385,7 +422,8 @@ function paint() {
   write("#income", "+" + rate(st.ps) + " / sec");
   const next = E.nextStrike(s, st),
     amount = "+" + rate(next.amount);
-  const roster = s.levels.map((n) => n > 0).join() + s.chain.join();
+  const roster =
+    s.levels.map((_, i) => E.standing(s, i)).join() + s.chain.join();
   if (tab === 2 && roster !== lastRoster) $("#panel").innerHTML = echoPanel();
   lastRoster = roster;
   const colors = ["#ff8b48", "#3adff7", "#ba88ff"];
@@ -404,7 +442,10 @@ function paint() {
     " · " +
     (s.combo + 1) +
     "/3";
-  if ($("#tapgain").textContent !== amount)
+  if (E.down(s)) {
+    strike.title = "Wake " + heroes[E.firstBack(s)][0] + " five seconds sooner";
+    write("#tapgain", "−5s");
+  } else if ($("#tapgain").textContent !== amount)
     $("#tapgain").innerHTML = amount + coin;
   $("#charge").style.width =
     (s.boost ? (100 * s.boost) / (12 + 3 * s.gifts[4]) : s.charge) + "%";
@@ -430,6 +471,23 @@ function paint() {
   if (tab === 0)
     heroes.forEach(([name], i) => {
       const [n, c] = E.quote(s, i, qty);
+      const vital = $("#vital" + i),
+        card = vital.closest(".card");
+      const resting = s.wounds[i] > 0 && i !== s.leader && !s.rest[i];
+      card.classList.toggle("knocked", !!s.rest[i]);
+      card.classList.toggle("resting", resting);
+      const mark = card.querySelector(".portrait span"),
+        badge = i === s.leader ? "wing" : "star";
+      if (mark.dataset.badge !== badge) {
+        mark.innerHTML = icon(badge);
+        mark.dataset.badge = badge;
+      }
+      write(
+        "#vital" + i,
+        s.rest[i]
+          ? "KO " + clock(s.rest[i])
+          : (resting ? "+ " : "♥ ") + hpText(i),
+      );
       write("#level" + i, s.levels[i] ? "Lv. " + s.levels[i] : "");
       $("#level" + i)
         .closest(".card")
@@ -482,6 +540,19 @@ function paint() {
       a.parentElement.classList.toggle("dim", c > (perm ? s.shards : s.light));
     });
   }
+  if (mode === "hero" && $("#detailHealth")) {
+    const i = +$("#detailHealth").dataset.id;
+    write(
+      "#detailHealth",
+      s.rest[i]
+        ? "KO · " + clock(s.rest[i])
+        : s.levels[i]
+          ? hpText(i)
+          : [30, 24, 27][i] + " at level 1",
+    );
+    const btn = $('#content [data-act^="lead:"]');
+    if (btn) btn.disabled = !!s.rest[i];
+  }
   if (tab === 1) {
     $("#panel .scaleBox").hidden = !E.zone(s);
     const num = E.available(s);
@@ -498,7 +569,7 @@ function paint() {
     write("#ghost", rate(st.ghost) + " /s");
     $$(".choice").forEach((a, i) => {
       a.classList.toggle("active", i === s.combo);
-      a.disabled = s.levels.filter(Boolean).length < 2;
+      a.disabled = healthy() < 2;
     });
   }
   if (tab === 3) {
@@ -694,15 +765,19 @@ function help() {
         "Levels speed up Focus. Every hit you land adds 10 points. At 100 your leader releases the power stored by the team. When Counter appears, strike to cancel the enemy attack, deal triple damage and gain 30 Focus instead. A hit from a spirit delays your next attack but leaves your Light and stored power intact.",
       ) +
       title(
-        "3 · Invest",
+        "3 · Switch and recover",
+        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. Light keeps flowing. If everyone is down, Rally shortens the nearest recovery by five seconds.",
+      ) +
+      title(
+        "4 · Invest",
         "Kael starts at level 1. Hire Mira and Syl to unlock more notes in Echoes. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
       ) +
       title(
-        "4 · Multiply",
+        "5 · Multiply",
         "Each third tap triggers the final hero’s technique. Change your order in Echoes. Spend a scale in the Forge after each dragon. A full Overdrive meter makes all Light gains four times as fast for a short time.",
       ) +
       title(
-        "5 · Rebirth",
+        "6 · Rebirth",
         "Earn 85K Light and defeat three dragons for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers every future run. Rehire your heroes to restore their saved notes.",
       ) +
       gold("close", "Back to the sky"),
@@ -735,6 +810,13 @@ function hit() {
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   update();
+  if (E.down(s)) {
+    E.rally(s);
+    play("note", 1);
+    paint();
+    save();
+    return;
+  }
   taps = taps.filter((t) => now - t < 10000);
   taps.push(now);
   s.best = Math.min(120, Math.max(s.best, taps.length));
@@ -896,6 +978,7 @@ function act(a, i) {
       play("buy");
       if (hire) {
         s.leader = i;
+        E.syncParty(s);
         panel();
         notice(heroes[i][0] + " joined · Set a new note in Echoes!");
       } else if (Math.floor(s.levels[i] / 15) > Math.floor(prior / 15))
@@ -911,12 +994,20 @@ function act(a, i) {
           '.webp" style="width:42%;margin:auto" alt="">' +
           data("Current Light / sec", rate(E.stats(s).each[i])) +
           data(
+            "Health",
+            '<span id="detailHealth" data-id="' + i + '"></span>',
+          ) +
+          data("HP per level", "+" + [6, 4, 5][i]) +
+          (s.levels[i]
+            ? data("Next KO", clock(E.koTime(s.knockouts[i])))
+            : "") +
+          data(
             "Next ×2 milestone",
             "Level " + 15 * (1 + Math.floor(s.levels[i] / 15)),
           ) +
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
           (s.levels[i]
-            ? "<p>Your field leader performs automatic attacks. Strike follows the three notes in Echoes. All hired heroes keep producing Light.</p>" +
+            ? "<p>Tap the Focus bar to switch leaders. Reserves heal 2% HP per second. Knocked-out allies keep producing Light and return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
             : "<p>Hire " +
               heroes[i][0] +
@@ -924,9 +1015,19 @@ function act(a, i) {
               button("close", "Back to Heroes")),
       );
       break;
+    case "swap":
+      if (E.swap(s)) {
+        play("note", s.leader);
+        notice(heroes[s.leader][0] + " leads · Reserves heal 2% per second");
+      }
+      break;
     case "lead":
-      if (!s.levels[i]) return;
+      if (!E.standing(s, i)) {
+        close();
+        return notice("This hero is recovering");
+      }
       s.leader = i;
+      E.syncParty(s);
       close();
       panel();
       break;
@@ -1144,9 +1245,20 @@ document.addEventListener("input", (e) => {
     save();
   }
 });
-function incoming(i, loss) {
+function incoming(i, loss, blow) {
   enemyCasting = false;
-  enemyHit(i, loss);
+  enemyHit(i, blow);
+  if (blow.ko) {
+    autoCasting = false;
+    const name = heroes[blow.victim][0];
+    notice(
+      name +
+        " KO · " +
+        (E.down(s)
+          ? "Tap Rally to recover"
+          : heroes[s.leader][0] + " takes over"),
+    );
+  }
   play("enemy");
   scene();
 }

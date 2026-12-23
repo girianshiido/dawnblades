@@ -277,3 +277,96 @@ test("many old rebirths do not skip past stages a player has reached", () => {
   assert.equal(s.tier, 1);
   assert.equal(s.runs, 55);
 });
+test("levels grant real HP, reserves heal and a counter heals only the leader", () => {
+  const s = E.fresh();
+  s.levels = [1, 1, 1];
+  assert.deepEqual(
+    s.levels.map((_, i) => E.maxHP(s, i)),
+    [30, 24, 27],
+  );
+  s.light = 20000;
+  for (let i = 0; i < 3; i++) E.recruit(s, i, 1);
+  assert.deepEqual(
+    s.levels.map((_, i) => E.maxHP(s, i)),
+    [36, 28, 32],
+  );
+  s.kills = 12;
+  s.wounds = [20, 15, 12];
+  E.tick(s, 5);
+  assert.equal(E.health(s, 0), 16);
+  assert.equal(E.health(s, 1), 15);
+  assert.equal(E.health(s, 2), 23);
+  assert(E.swap(s));
+  assert.equal(s.leader, 1);
+  E.tick(s, 2);
+  const before = E.health(s, 1);
+  assert(E.strike(s).counter);
+  assert.equal(E.health(s, 1), before + 6);
+  E.tick(s, 2);
+  assert(E.health(s, 0) > 16);
+  assert(E.valid(s));
+});
+test("KO transfers command, restores the chosen refrain and never causes permanent death", () => {
+  const s = E.fresh();
+  s.levels = [1, 1, 1];
+  s.pattern = [0, 1, 2];
+  E.syncParty(s);
+  s.wounds[0] = 29;
+  s.enemyClock = 7;
+  E.tick(s, 0.1);
+  assert.equal(s.rest[0], 60);
+  assert.equal(s.leader, 1);
+  assert.deepEqual(s.chain, [1, 1, 2]);
+  assert(!E.rally(s));
+  assert(E.valid(s));
+  const t = E.restore(JSON.parse(JSON.stringify(s)));
+  t.levels[1] = 100;
+  t.kills = 72;
+  t.rest[0] = 1;
+  E.tick(t, 1);
+  assert.equal(E.health(t, 0), 30);
+  assert.deepEqual(t.chain, t.pattern);
+  assert(E.valid(t));
+});
+test("KO backoff is individual, stops at 8 minutes, supports Rally and clears on rebirth", () => {
+  const s = E.fresh();
+  for (const seconds of [60, 120, 240, 480, 480]) {
+    s.kills = 48;
+    s.wounds[0] = 29;
+    s.enemyClock = E.enemyPeriod(s) - 0.1;
+    E.tick(s, 0.1);
+    assert(E.down(s));
+    assert.equal(s.rest[0], seconds);
+    assert.equal(E.health(s, 0), 0);
+    assert(E.rally(s));
+    assert.equal(s.rest[0], seconds - 5);
+    const balance = s.light,
+      progress = s.progress;
+    E.tick(s, seconds - 5);
+    assert(!E.down(s));
+    assert.equal(s.progress, progress);
+    assert(s.light > balance);
+    assert.equal(E.health(s, 0), 30);
+    assert(E.valid(s));
+  }
+  s.run = 1e6;
+  assert(E.rebirth(s));
+  assert.deepEqual(s.knockouts, [0, 0, 0]);
+  assert.deepEqual(s.rest, [0, 0, 0]);
+});
+test("an eight hour absence respects recovery and matches small ticks", () => {
+  const s = E.fresh();
+  s.levels = [2, 2, 2];
+  s.kills = 60;
+  s.pattern = [1, 2, 0];
+  E.syncParty(s);
+  const t = structuredClone(s);
+  E.tick(s, 28800);
+  for (let i = 0; i < 2880; i++) E.tick(t, 10);
+  for (const key of ["wounds", "rest", "knockouts"])
+    s[key].forEach((v, i) => assert(Math.abs(v - t[key][i]) < 0.0001, key));
+  assert(Math.abs(s.progress - t.progress) < 0.001);
+  assert(Math.abs(s.light - t.light) < 0.001);
+  assert(E.valid(s));
+  assert(E.valid(t));
+});

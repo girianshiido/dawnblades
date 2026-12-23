@@ -263,19 +263,13 @@ export function enemyCast(i, ms) {
 export function stopCast() {
   particles = particles.filter((p) => !p.enemy);
 }
-export function enemyHit(i, loss) {
+export function enemyHit(i, { amount, ko }) {
   const a = player.getBoundingClientRect(),
     x = a.left + a.width * 0.55,
     y = a.top + a.height * 0.43,
     t = performance.now();
   const color = enemyColors[i];
-  label(
-    loss ? "−" + Math.round(loss * 100) + " Focus" : "Guard",
-    x,
-    y,
-    t,
-    "#ffb0a4",
-  );
+  label("−" + amount + " HP" + (ko ? " · KO" : ""), x, y, t, "#ffb0a4");
   if (calm) return;
   const push = i === 4 ? -0.15 : -0.08;
   player.animate(
