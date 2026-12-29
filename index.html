@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width,initial-scale=1,viewport-fit=cover"
+      content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
     />
     <meta name="theme-color" content="#111b39" />
     <title>Dawnblades — An incremental sky adventure</title>
@@ -56,7 +56,7 @@
           <button data-act="title" hidden>Title Screen</button>
         </div>
       </div>
-      <small class="version">v3.2.0</small>
+      <small class="version">v3.3.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -136,8 +136,10 @@
         </div>
         <div id="ground">
           <img id="pet" hidden alt="" />
-          <div id="player" class="actor">
-            <img id="hero" src="art/h0.webp" alt="Kael" draggable="false" />
+          <div id="party" aria-label="Recruited party">
+            <div class="actor party-actor" data-hero="0" id="player"><img id="hero" src="art/h0.webp" alt="Kael" draggable="false" /><span class="party-marker" aria-hidden="true"></span></div>
+            <div class="actor party-actor" data-hero="1" hidden><img src="art/h1.webp" alt="Mira" draggable="false" /><span class="party-marker" aria-hidden="true"></span></div>
+            <div class="actor party-actor" data-hero="2" hidden><img src="art/h2.webp" alt="Syl" draggable="false" /><span class="party-marker" aria-hidden="true"></span></div>
           </div>
           <button id="focusHud" data-act="swap" disabled>
             <small id="frontName"></small><b id="focusName">Focus</b>
@@ -149,7 +151,7 @@
               <small id="life"></small><small id="enemyTrait"></small>
             </div>
           <div id="foe" class="actor">
-            <img id="mob" src="art/m0.webp" alt="" draggable="false" />
+            <div id="mob" role="img" aria-label="King Slime"></div>
           </div>
         </div>
         <canvas id="effects"></canvas>

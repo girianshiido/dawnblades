@@ -2799,3 +2799,139 @@ dialog::backdrop {
 }
 .calm #ground #foe #mob { animation:none; }
 @media (prefers-reduced-motion:reduce){#ground #mob {animation:none}}
+
+/* 3.3: fixed camera, a grounded party, and an unobstructed enemy dossier.
+   Geometry is set from scene/viewport dimensions only, never the current foe. */
+#scene { --combat-unit: min(22cqh,17cqw); --battle-ground:18%; --hud-top:25%; --hud-height:62px; }
+#sky { background-size:cover; background-position:center bottom; }
+#ground { --enemy-scale:.43; --enemy-aspect:1.25; --combat-unit:inherit; --battle-ground:inherit; }
+#party { position:absolute; inset:0; pointer-events:none; }
+#ground #party .party-actor {
+  left:var(--party-x,26%);
+  bottom:calc(var(--battle-ground) + var(--depth,0px));
+  height:var(--combat-unit);
+  width:max-content;
+  isolation:isolate;
+  z-index:var(--order,1);
+  translate:-50% 0;
+  transform-origin:50% 100%;
+}
+#party .party-actor img {
+  width:auto;height:100%;display:block;position:relative;
+  transform-origin:50% 100%;translate:0 1.5%;
+  animation:party-breath 2.9s ease-in-out infinite;
+  animation-delay:var(--idle-offset,0s);
+  filter:drop-shadow(0 1px 1px #28263944);
+  backface-visibility:hidden;
+}
+@keyframes party-breath {50%{scale:1.014 .986}}
+#party .party-actor::before, #ground #foe::before {
+  width:67%;height:8%;left:18%;bottom:-2%;opacity:.94;
+  background:radial-gradient(ellipse,#15121ec9 10%,#2d253851 62%,transparent 76%);
+  filter:blur(1px);
+}
+#party .party-actor.acting::before {opacity:0;}
+#party .party-actor.ko img {animation:none;scale:none;filter:grayscale(.45) brightness(.77);opacity:.85;}
+#party .party-actor.ko img[src*="ko"] {height:75%;position:absolute;bottom:0;left:50%;translate:-50% 1.5%;}
+#party .party-actor.ko {width:calc(var(--combat-unit)*1.02);}
+#party .party-marker {
+  display:none;position:absolute;bottom:-4%;left:50%;width:13%;height:3%;
+  translate:-50% 0;border-radius:100%;background:#ffe5a0;
+  box-shadow:0 0 4px 1px #ffdc72;
+}
+#party .party-actor.leader:not(.ko) .party-marker {display:block;}
+#party .party-actor.acting .party-marker {display:none;}
+#ground #foe {
+  left:75%;bottom:var(--battle-ground);
+  width:calc(var(--combat-unit)*var(--enemy-scale)*var(--enemy-aspect));
+  height:calc(var(--combat-unit)*var(--enemy-scale));
+  z-index:2;translate:-50% 0;isolation:isolate;
+}
+#ground #foe[data-airborne="true"]::before {height:4%;opacity:.55;}
+#ground #mob {
+  position:relative;display:block;width:100%;height:100%;
+  background-repeat:no-repeat;background-size:200% 200%;background-position:0 0;
+  transform-origin:50% 100%;backface-visibility:hidden;translate:none;
+  filter:hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1));
+  animation:none;
+}
+#ground #foe #mob[data-pose="0"] {
+  animation:species-idle var(--idle-period,2.4s) ease-in-out infinite;
+}
+@keyframes species-idle {
+  0%,100% {transform:translate(0,0) rotate(0) scale(1);}
+  50% {transform:translate(var(--idle-x,0%),var(--idle-y,0%)) rotate(var(--idle-tilt,0deg)) scale(var(--idle-sx,1.015),var(--idle-sy,.985));}
+}
+#ground #foe.warning #mob {
+  filter:hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1)) drop-shadow(0 0 5px #ff9a41) brightness(1.10);
+}
+#ground #foe #mob[data-pose]:not([data-pose="0"]) {animation:none;}
+#ground > #health {
+  display:grid;grid-template-rows:minmax(0,1fr) 8px 13px 12px;gap:2px;
+  top:var(--hud-top);bottom:auto;left:75%;width:min(46cqw,310px);
+  height:var(--hud-height);box-sizing:border-box;z-index:5;
+  padding:4px 8px 5px;
+  background:linear-gradient(180deg,#0b163bec,#0b163bae);
+  border:1px solid #e8cc8d66;border-radius:9px;
+  filter:drop-shadow(0 2px 3px #09132e80);
+}
+#ground > #health #monster {
+  max-width:100%;min-width:0;white-space:normal;overflow-wrap:normal;
+  font:700 clamp(11px,1.55cqw,20px)/1.07 var(--serif);
+  display:flex;align-items:center;justify-content:center;text-align:center;
+}
+#ground > #health .bar {height:8px;margin:0;padding:1px;align-self:center;}
+#ground > #health #life {font:700 clamp(10px,1.15cqw,14px)/1.05 Nunito;margin:0 auto;background:none;padding:0;}
+#ground > #health #enemyTrait {width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:center;font:700 clamp(9px,1cqw,12px)/1.12 Nunito;margin:0;}
+#scene #place { top:var(--hud-top);width:46%;max-width:360px;gap:2px; }
+#scene #place b {white-space:normal;line-height:1.1;text-align:left;}
+#scene #quests,#scene #spirits {
+  top:calc(var(--hud-top) + var(--hud-height) + 4px);bottom:auto;right:auto;
+  width:30px;height:30px;padding:3px;z-index:4;
+}
+#scene #quests {left:var(--pad);}
+#scene #spirits {left:calc(var(--pad) + 35px);}
+#scene #quests span+span,#scene #spirits span {display:none;}
+#scene #spirits img {width:24px;}
+#ground > #focusHud {
+  left:35%;width:min(24cqw,170px);top:calc(var(--hud-top) + var(--hud-height) + 6px);
+  bottom:auto;z-index:3;
+}
+#ground > #focusHud .bar {height:8px;margin:1px 0 0;padding:1px;}
+#ground > #focusHud #focusName {font-size:clamp(9px,1cqw,12px);padding:0 4px;line-height:1.1;}
+#ground > #focusHud #frontName {font-size:clamp(9px,1cqw,12px);}
+#ground #pet {left:4%;bottom:calc(var(--battle-ground) + var(--combat-unit)*1.05);width:calc(var(--combat-unit)*.43);z-index:1;}
+#scene #tip {top:auto;bottom:calc(6% + 45px);translate:-50% 0;z-index:6;}
+#scene #tip.on {translate:-50% 0;}
+@media (max-aspect-ratio:13/10) {
+  #ground > #health {width:46%;padding:3px 6px;}
+  #ground > #health #monster {font-size:clamp(11px,3.8vw,15px);}
+  #ground > #focusHud {left:36%;width:28%;}
+  #scene #place {max-width:47%;width:47%;padding:0;}
+  #scene #place b {font-size:clamp(12px,3.8vw,16px);}
+}
+@media (max-height:560px) and (orientation:landscape) {
+  #ground > #health {grid-template-rows:minmax(0,1fr) 6px 11px 10px;gap:1px;padding:2px 6px;}
+  #ground > #health #monster {font-size:clamp(11px,1.75vw,16px);}
+  #ground > #health .bar {height:6px;}
+  #ground > #health #life {font-size:10px;}
+  #ground > #health #enemyTrait {font-size:9px;}
+  #scene #quests,#scene #spirits {width:25px;height:25px;}
+  #scene #spirits {left:calc(var(--pad) + 29px);}
+  #scene #spirits img {width:19px;}
+  #ground > #focusHud {left:23%;width:20%;}
+  #scene #tip {bottom:calc(5% + 33px);}
+}
+@media (prefers-reduced-motion:reduce) {
+  #party .party-actor img,#ground #foe #mob[data-pose] {animation:none!important;}
+}
+@media (max-aspect-ratio:13/10) {
+  #ground > #health {grid-template-rows:minmax(0,1fr) 7px 11px 10px;gap:1px;}
+  #ground > #health #monster {font-size:clamp(11px,3.2vw,13px);}
+  #ground > #health .bar {height:7px;}
+}
+/* Disable double-tap and pinch zoom while retaining ordinary scrolling. */
+html,body,#scene {touch-action:pan-x pan-y;overscroll-behavior:none;}
+#ground #foe {left:71%;}
+#party #player.ko #hero {transform:none;}
+#ground #party .party-actor.ko {width:calc(var(--combat-unit)*1.02);}

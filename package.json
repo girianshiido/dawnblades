@@ -1,9 +1,9 @@
 {
   "name": "dawnblades",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test engine.test.js"
+    "test": "node --test engine.test.js battle-art.test.js"
   }
 }

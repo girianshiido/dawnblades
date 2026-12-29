@@ -13,6 +13,8 @@ import {
   play,
   configure,
   setMonster,
+  setParty,
+  setBackdrop,
   setMusicScene,
 } from "./stage.js";
 const $ = (q) => document.querySelector(q),
@@ -454,7 +456,7 @@ function scene() {
     const k = E.spirit(s),
       n = E.regionIndex(s),
       creature = E.monster(s), realm = E.region(s);
-    $("#sky").style.backgroundImage = "url(art/sky" + realm.sky + ".webp)";
+    setBackdrop(realm.sky);
     write(
       "#stage",
       "Stage " + progress() + "  ·  " + ((s.kills % 6) + 1) + " / 6",
@@ -477,11 +479,8 @@ function scene() {
     arrival = null;
     old = s.kills;
   }
-  if (lead !== s.leader) {
-    lead = s.leader;
-    $("#hero").src = "art/h" + lead + ".webp";
-    $("#hero").alt = heroes[lead][0];
-  }
+  lead = s.leader;
+  setParty(s.levels, s.rest, s.leader);
   $("#spirits").hidden = s.record < 6;
   $("#spirits").classList.toggle("badge", !s.bond);
   $("#pet").hidden = !s.bond;
@@ -530,7 +529,6 @@ function scene() {
   );
   $("#guardClock").style.width =
     100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
-  $("#player").classList.toggle("ko", down);
   $("#strike").classList.toggle("rally", down);
   $("#focusHud").disabled = !swap;
   $("#focusHud").title = swap
@@ -1862,6 +1860,14 @@ function update() {
   } else $("#focus").style.width = s.focus * 100 + "%";
   if (now - lastSave > 3000) save();
 }
+// A game gesture must never magnify the interface. Preserve ordinary
+// taps and one-finger scrolling, including rapid manual strikes.
+for (const name of ["gesturestart","gesturechange","gestureend","dblclick"])
+  document.addEventListener(name,e=>e.preventDefault(),{passive:false});
+document.addEventListener("touchmove",e=>{
+  if(e.touches.length>1)e.preventDefault();
+},{passive:false});
+window.addEventListener("wheel",e=>{if(e.ctrlKey)e.preventDefault();},{passive:false});
 window.addEventListener("pagehide", () => {
   if (!document.hidden) save();
 });
