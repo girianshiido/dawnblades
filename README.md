@@ -1,4 +1,4 @@
-# Dawnblades 3.1
+# Dawnblades 3.2.0
 
 [Play Dawnblades](https://girianshiido.github.io/dawnblades/)
 
@@ -41,4 +41,4 @@ Progress is saved in this browser. Use Settings to export or import a JSON save,
 
 Serve this directory over HTTP using `python3 -m http.server 8000`. Run `node --test engine.test.js` with Node 20 or later. No build step or external runtime dependencies. Change the cache version in sw.js with each release.
 
-Four original directly generated instrumental audio tracks (title, journey, boss, rebirth) replace the former FluidSynth loop. Eight original recorded sound-effect clips cover sword strikes, magic, impacts, parries, defeat, purchase, Overdrive and dragon roars. Mira uses a filtered and slowed magic cue. Playback has variation and a polyphony limit; brief boss encounters do not interrupt the soundtrack. Original character poses, spirits and landscape art were generated for Dawnblades. Nunito and Lora are bundled with their SIL Open Font Licenses in art/.
+Four original directly generated instrumental audio tracks (title, journey, boss, rebirth) replace the former FluidSynth loop. Eight original generated sound-effect clips cover sword strikes, magic, impacts, parries, defeat, purchase, Overdrive and dragon roars. Mira uses a filtered and slowed magic cue. Playback has variation and a polyphony limit; brief boss encounters do not interrupt the soundtrack. Original character poses, spirits and landscape art were generated for Dawnblades. Nunito and Lora are bundled with their SIL Open Font Licenses in art/.
