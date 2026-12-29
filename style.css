@@ -2714,3 +2714,23 @@ dialog::backdrop {
     translate: none;
   }
 }
+
+/* Training and recovery */
+.xpBadge {
+  position:absolute; right:6px; top:auto; bottom:6px; max-width:76%;
+  padding:2px 5px; border-radius:9px; color:#ffe8b1;
+  background:#10203ce8; font:700 clamp(8px,.83vw,12px) Nunito;
+  white-space:nowrap; text-shadow:0 1px 2px #09132e;
+}
+.card.locked .xpBadge {display:none;}
+#place.training #regionRule {color:#b9ffda;background:#103b3bde;padding:2px 5px;border-radius:8px;}
+.rescue-slot {font-size:12px; margin:0 0 7px auto; display:block;}
+.commands [data-act="recover"] {font-size:clamp(16px,1.7vw,29px);}
+@media (max-aspect-ratio:13/10) {
+ .xpBadge {right:3px;bottom:3px;}
+ .commands [data-act="recover"] {font-size:clamp(16px,2.7dvh,26px);}
+}
+@media (max-height:560px) and (orientation:landscape) {
+ .xpBadge {right:7px;bottom:2px;font-size:8px;}
+ .commands [data-act="recover"] {font-size:15px;}
+}

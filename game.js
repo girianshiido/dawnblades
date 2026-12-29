@@ -21,7 +21,8 @@ const write = (q, t) => {
 };
 const key = "dawnblades-v1",
   quickKey = "dawnblades-quick",
-  defeatKey = "dawnblades-defeat";
+  defeatKey = "dawnblades-defeat",
+  fallenKey = "dawnblades-fallen";
 // Tag the exact autosave that preceded a defeat. Replaying the same offline
 // interval on load would kill the party again before the first input.
 let defeatedAt;
@@ -40,13 +41,21 @@ function markDefeat() {
 
 let playing = false,
   waitingForCounter = false,
-  quickTimer;
+  quickTimer, fallenState=null, retreatFrom=null;
 function readSlot(name) {
   try {
     return E.restore(JSON.parse(localStorage.getItem(name)));
   } catch {
     return null;
   }
+}
+function recoveryCandidate() {
+  const prior=readSlot(key);
+  return fallenState || readSlot(fallenKey) || (prior && !prior.training && (!E.playable(prior)||isLastSave(prior)) ? prior : null);
+}
+function clearFallen() {
+  fallenState=null;
+  try {localStorage.removeItem(fallenKey);} catch {}
 }
 let s = E.fresh(),
   tab = 0,
@@ -192,7 +201,7 @@ function heroesPanel() {
           icon(i === s.leader ? "wing" : "star") +
           '</span><b id="vital' +
           i +
-          '" class="vital"></b></button>' +
+          '" class="vital"></b><small id="xpBadge'+i+'" class="xpBadge"></small></button>' +
           '<div class="details"><b>' +
           name +
           '<small id="level' +
@@ -448,11 +457,11 @@ function scene() {
     $("#sky").style.backgroundImage = "url(art/sky" + n + ".webp)";
     write(
       "#stage",
-      "Stage " + progress() + "  ·  " + ((s.kills % 6) + 1) + " / 6",
+      (s.training?"Training · Stage ":"Stage ") + progress() + "  ·  " + ((s.kills % 6) + 1) + " / 6",
     );
     write("#isle", E.islands[n] + "  ›");
-    write("#regionRule", E.regions[n][0]);
-    $("#regionRule").title = E.regions[n][1];
+    write("#regionRule",s.training?"Safe practice · Tap to deploy":E.regions[n][0]);
+    $("#regionRule").title=s.training?"Open the atlas to resume expedition":E.regions[n][1];
     $("#trail").innerHTML = Array.from(
       { length: 6 },
       (_, i) =>
@@ -479,6 +488,7 @@ function scene() {
     $("#pet").dataset.id = s.bond;
     $("#pet").src = $("#spirits img").src = "art/m" + (s.bond - 1) + ".webp";
   }
+  $("#place").classList.toggle("training",s.training);
   const life = E.hp(s) - s.progress;
   const warning = E.canCounter(s);
   $("#foe").classList.toggle("warning", warning);
@@ -487,7 +497,7 @@ function scene() {
     s.camp
       ? "Camp · Safe"
       : warning
-        ? E.threat(s) <= 0.42
+        ? E.threat(s) <= E.perfectWindow
           ? "Parry now!"
           : "Incoming " + E.threat(s).toFixed(1) + "s"
         : E.spirits[E.spirit(s)],
@@ -516,13 +526,13 @@ function scene() {
   guard.classList.toggle("ready", warning && !guard.disabled);
   guard.classList.toggle(
     "perfect",
-    warning && E.threat(s) <= 0.42 && !guard.disabled,
+    warning && E.threat(s) <= E.perfectWindow && !guard.disabled,
   );
   write(
     "#guardLabel",
     s.guardCD > 0.00001
       ? s.guardCD.toFixed(1) + "s"
-      : warning && E.threat(s) <= 0.42
+      : warning && E.threat(s) <= E.perfectWindow
         ? "Parry!"
         : "Guard",
   );
@@ -645,6 +655,8 @@ function paint() {
           : (resting ? "+ " : "♥ ") + hpText(i),
       );
       write("#level" + i, s.levels[i] ? "Lv. " + s.levels[i] : "");
+      write("#xpBadge"+i,s.levels[i]?"XP "+fmt(s.xp[i])+" · M"+E.mastery(s,i):"");
+      $("#xpBadge"+i).title="Battle experience · Mastery "+E.mastery(s,i)+", +"+rate(100*(E.experienceBonus(s,i)-1))+"% HP and output";
       $("#level" + i)
         .closest(".card")
         .classList.toggle("locked", !s.levels[i]);
@@ -718,7 +730,7 @@ function paint() {
     if (btn) btn.disabled = !!s.rest[i];
   }
   if (tab === 1) {
-    $("#panel .scaleBox").hidden = !E.zone(s);
+    $("#panel .scaleBox").hidden = E.furthest(s)<6;
     const num = E.available(s);
     write("#scales", num + " left");
     E.paths.forEach((v, i) => {
@@ -739,7 +751,7 @@ function paint() {
   if (tab === 3) {
     const [light, dragons] = E.target(s.tier),
       gain = E.gain(s);
-    write("#gain", gain ? "+" + fmt(gain) : "Locked");
+    write("#gain", gain ? "+" + fmt(gain) : s.training?"Training":"Locked");
     const btn = $("#gain").parentElement;
     btn.classList.toggle("dim", !gain);
     btn.disabled = !gain;
@@ -756,7 +768,7 @@ function paint() {
       "#condition",
       gain
         ? "Ready · Push further for more crystals."
-        : "Meet both goals in this run. Spending Light is fine.",
+        : s.training?"Resume your expedition to unlock Rebirth.":"Meet both goals in this run. Spending Light is fine.",
     );
   }
 }
@@ -781,7 +793,7 @@ function close() {
   if (dialog.open) {
     dialog.close();
     last = lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
     if (playing) save();
   }
 }
@@ -789,7 +801,7 @@ dialog.onclose = () => {
   if (!dialog.open) {
     mode = "";
     last = lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
     if (playing) save();
   }
 };
@@ -909,6 +921,7 @@ function settings() {
       ) +
       button("title", "Save & title screen") +
       button("stats", "Statistics") +
+      (s.training?button("leaveTraining","Resume expedition"):button("retreat","Retreat & train"))+
       button("help", "How to play") +
       "<p>" +
       (saved
@@ -932,8 +945,10 @@ function statsPanel() {
       data("Time to fill Focus", E.period(s).toFixed(2) + " s") +
       data(
         "Banked Drake bonus",
-        "+" + rate((100 * s.drakeBond) / Math.max(1, E.zone(s))) + "% crystals",
+        "+" + rate((100 * s.drakeBond) / Math.max(1,Math.floor(E.furthest(s)/6))) + "% crystals",
       ) +
+      data("Retreats this run",s.retreats) +
+      data("Team XP",fmt(s.xp.reduce((a,b)=>a+b,0))) +
       data("Counters", fmt(s.counters)) +
       data("Spirits cleared", fmt(s.allKills)) +
       data("Rebirths", s.runs) +
@@ -951,22 +966,23 @@ function help() {
     ) +
       title(
         "2 · Focus and Guard",
-        "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.42 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry.",
+        "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.60 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry.",
       ) +
       title(
         "3 · Switch and recover",
         "Switch leaders using the Focus display. Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first dragon, losing every recruited hero ends the battle. Offline or after 20 seconds without input, the party camps before a fatal blow and keeps its earnings. Resume with the same wounds.",
       ) +
+      title("4 · Recover and train","After Game Over, choose Retreat & train, or retreat at any time using the atlas. Lose 25% of current Light and return one stage. Your heroes recover with their purchases and battle mastery intact. Practice is safe: half chest rewards, normal passive Light and XP. Tap the atlas to resume the expedition. Each conscious hero earns XP from defeated spirits; every mastery rank adds 4% HP and production.")+
       title(
-        "4 · Invest",
+        "5 · Invest",
         "Kael starts at level 1. Hire Mira and Syl to unlock more notes in Echoes. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
       ) +
       title(
-        "5 · Multiply",
+        "6 · Multiply",
         "Each of the three notes has a role. The first builds Focus, heals the leader or charges Overdrive. The second wards, heals reserves or marks the finishing strike. Spend Drake scales at the Forge. Each island has a different rule.",
       ) +
       title(
-        "6 · Rebirth",
+        "7 · Rebirth",
         "Earn 85K Light and defeat three dragons for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers an automatic echo. Choose a Dawn path before the first dragon in later runs. At six Rebirths, road memory accelerates earlier stages. Complete all four islands to unlock Forge automation.",
       ) +
       gold("close", "Back to the sky"),
@@ -997,17 +1013,18 @@ function campSummary(earned, kills, dt) {
         )
         .join("") +
       gold("resumeBattle", "Return to battle") +
+      button("retreat","Retreat & train")+
       button("close", "Stay at camp"),
   );
 }
 function collect(dt) {
   const before = s.run,
-    kills = s.kills,
+    kills = s.allKills,
     already = s.camp;
   E.tick(s, dt, undefined, undefined, true);
   save();
   if (s.camp && !already)
-    return campSummary(s.run - before, s.kills - kills, dt);
+    return campSummary(s.run - before, s.allKills - kills, dt);
   if (!s.camp && dt > 60 && s.run - before >= 1) {
     show(
       "away",
@@ -1021,7 +1038,7 @@ function collect(dt) {
         " " +
         fmt(s.run - before) +
         " Light</h2>" +
-        data("Spirits defeated", s.kills - kills) +
+        data("Spirits defeated", s.allKills - kills) +
         gold("close", "Continue"),
     );
   }
@@ -1052,7 +1069,7 @@ function resumeBattle() {
   if (E.breakCamp(s)) {
     resetCombat();
     lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
     paint();
     save();
     notice("Expedition resumed · HP unchanged");
@@ -1131,11 +1148,12 @@ function reward(loot, delay = 0) {
   vanish("Chest +" + rate(loot), delay, crossed);
   arrival = delay;
   play("loot");
+  if(s.training) {if(s.kills<=before) notice("Practice circuit complete · Keep training or deploy");return;}
   if (before < 6 && s.kills >= 6 && !s.bond)
     notice("Spirits unlocked · Drake scale · Full party defeat now possible");
   else if (Math.floor(before / 24) < Math.floor(s.kills / 24))
     notice(E.islands[E.island(s)] + " unlocked!");
-  else if (crossed) notice("Drake scale earned · Spend it in Forge");
+  else if (crossed) notice("Stage cleared · Check Drake scales in Forge");
 }
 function askRebirth() {
   if (!E.gain(s)) return;
@@ -1154,7 +1172,7 @@ function askRebirth() {
     ) +
       title(
         "Start over",
-        "Your Light balance, hero levels, stage, scales and forge upgrades will reset. Next rebirth requires " +
+        "Your Light balance, hero levels, battle XP, stage, scales and forge upgrades will reset. Next rebirth requires " +
           fmt(E.target(s.tier + 1)[0]) +
           " Light and " +
           E.target(s.tier + 1)[1] +
@@ -1174,15 +1192,7 @@ function loadFile() {
       if (file.files[0].size > 50000) throw Error();
       const val = E.restore(JSON.parse(await file.files[0].text()));
       if (!E.valid(val)) throw Error();
-      if (!E.playable(val)) {
-        show(
-          "lost",
-          "Game Over",
-          "This save already contains a defeated party. Choose an earlier save." +
-            button(playing ? "settings" : "load", "Back"),
-        );
-        return;
-      }
+      if (!E.playable(val)) return requestRetreat(val,"Imported defeated party");
       imported = val;
       show(
         "import",
@@ -1224,23 +1234,58 @@ function menu(over = false) {
   write("#wordmark", over ? "Game Over" : "Dawnblades");
   home.querySelector("[data-act=new]").hidden = over;
   home.querySelector("[data-act=title]").hidden = !over;
+  const rescue=!!recoveryCandidate();
+  home.querySelector("[data-act=recover]").hidden=!rescue;
   $("#result").hidden = !over;
   if (over)
     write("#fallen", "Stage " + progress() + " · " + E.spirits[E.spirit(s)]);
   const resume =
     over || E.playable(readSlot(key)) || E.playable(readSlot(quickKey));
   for (const b of $$(".commands button"))
-    b.classList.toggle("primary", b.dataset.act === (resume ? "load" : "new"));
+    b.classList.toggle("primary", b.dataset.act === (rescue?"recover":resume ? "load" : "new"));
   $("#wordmark").focus({ preventScroll: true });
 }
 function gameOver() {
   pending.length = 0;
   markDefeat();
+  fallenState=structuredClone(s);
+  fallenState.time=Date.now();
+  try {localStorage.setItem(fallenKey,JSON.stringify(fallenState));} catch {}
   menu(true);
 }
+function requestRetreat(state,label="Current expedition") {
+  if(!state || state.training) return;
+  if(state===s && playing) {
+    for(const {hit} of pending.splice(0)) E.land(s,hit);
+  }
+  retreatFrom=structuredClone(state);
+  show("retreat","Retreat & train",
+    title(label,"Regroup in a safe practice area. Recover the whole party and keep all purchased levels, upgrades, experience, crystals and previously earned scales.")+
+    data("Light penalty (25%)","−"+rate(E.retreatCost(state)))+
+    data("Light remaining",rate(state.light-E.retreatCost(state)))+
+    data("Return to","Stage "+(E.retreatStage(state)+1))+
+    "<p>Practice repeats this stage safely with full passive Light and XP, half chest rewards and no extra Drake scales. When you are ready, tap the atlas to resume the expedition. Your Quick Save remains untouched.</p>"+
+    gold("confirmRetreat","Accept setback & train")+button("close","Cancel"));
+}
+function acceptRetreat(){
+  const state=retreatFrom;
+  retreatFrom=null;
+  if(!state || !E.retreat(state)) return;
+  saved=true;
+  waitingForCounter=false;
+  begin(state);
+  notice("Training · Earn Light and XP safely · Tap atlas to deploy");
+}
+function exitPractice(){
+  if(!s.training) return;
+  close();
+  pending.length=0;
+  if(E.leaveTraining(s)){resetCombat(); lastAction=Date.now(); idleFrom={run:s.run,kills:s.allKills};panel();save();notice("Expedition resumed · Stage "+progress());}
+}
+
 function lastCounter(state) {
   return (
-    !state.camp &&
+    !state.training && !state.camp &&
     E.canCounter(state) &&
     state.levels.filter((_, i) => E.standing(state, i)).length === 1 &&
     E.health(state, state.leader) <= E.incomingDamage(state)
@@ -1253,6 +1298,8 @@ function begin(state, away = false) {
   waitingForCounter = !away && lastCounter(state);
   close();
   s = state;
+  clearFallen();
+  retreatFrom=null;
   clearTimeout(quickTimer);
   $("#quickSave").classList.remove("done");
   write("#quickSave span", "Quick Save");
@@ -1263,7 +1310,7 @@ function begin(state, away = false) {
   resetCombat();
   playing = true;
   lastAction = Date.now();
-  idleFrom = { run: s.run, kills: s.kills };
+  idleFrom = { run: s.run, kills: s.allKills };
   $("#scene").append($("#appActions"), $("#tip"));
   $("#tip").classList.remove("on");
   $("#opening").hidden = true;
@@ -1273,7 +1320,7 @@ function begin(state, away = false) {
   if (away) collect((last - s.time) / 1000);
   else save();
   if (playing) paint();
-  if (waitingForCounter) notice("Paused · Tap Guard or Strike to resume");
+  if (waitingForCounter) notice("Paused · Guard, Strike or retreat via the atlas");
 }
 function newRun() {
   const { music, effects, mute, calm } = s;
@@ -1308,7 +1355,7 @@ function slot(name, label) {
     return (
       '<div class="slot empty"><b>' +
       label +
-      "</b><small>Game Over · Party KO</small></div>"
+      "</b><small>Game Over · Recovery available</small></div>"
     );
   }
   const date = new Date(state.time);
@@ -1355,8 +1402,11 @@ function loadMenu() {
   show(
     "load",
     "Load Game",
+    (recoveryCandidate()?gold("recover","Recover defeated expedition"):"")+
     slot(key, "Autosave") +
+      (readSlot(key)&&!readSlot(key).training?button("recoverAuto","Retreat from autosave","chip rescue-slot"):"")+
       slot(quickKey, "Quick Save") +
+      (readSlot(quickKey)&&!readSlot(quickKey).training?button("recoverQuick","Retreat from Quick Save","chip rescue-slot"):"") +
       "<p>Loading a game replaces your autosave. Only the Quick Save button writes to the quick slot.</p>" +
       button("import", "Import file") +
       button("close", "Back"),
@@ -1365,6 +1415,7 @@ function loadMenu() {
 function resume(name) {
   const state = readSlot(name);
   if (!E.playable(state)) {
+    if(state) return requestRetreat(state,name===key?"Autosave":"Quick Save");
     loadMenu();
     return;
   }
@@ -1389,6 +1440,20 @@ function act(a, i) {
       return newRun();
     case "load":
       return loadMenu();
+    case "recover":
+      return requestRetreat(recoveryCandidate(),"Defeated expedition");
+    case "recoverAuto":
+      return requestRetreat(readSlot(key),"Autosave");
+    case "recoverQuick":
+      return requestRetreat(readSlot(quickKey),"Quick Save");
+    case "confirmRetreat":
+      return acceptRetreat();
+    case "retreat":
+      if(playing) return requestRetreat(s);
+      return;
+    case "leaveTraining":
+      if(playing) return exitPractice();
+      return;
     case "autoLoad":
       return resume(key);
     case "quickLoad":
@@ -1450,7 +1515,7 @@ function act(a, i) {
                 '<div class="row"><div>' +
                 title(name, desc) +
                 "</div>" +
-                (E.doctrineUnlocked(s, j) && s.kills < 6
+                (E.doctrineUnlocked(s, j) && E.furthest(s) < 6
                   ? button(
                       "doctrine:" + j,
                       s.doctrine === j ? "Selected" : "Choose",
@@ -1527,7 +1592,8 @@ function act(a, i) {
             "Health",
             '<span id="detailHealth" data-id="' + i + '"></span>',
           ) +
-          data("HP per level", "+" + [6, 4, 5][i]) +
+          data("Base HP per level", "+" + [6, 4, 5][i]) +
+          (s.levels[i]?data("Battle XP",fmt(s.xp[i])+" / "+fmt(E.nextMasteryXP(s,i)))+data("Mastery "+E.mastery(s,i),"+"+rate(100*(E.experienceBonus(s,i)-1))+"% HP & output"):"")+
           (s.levels[i]
             ? data("Next KO", clock(E.koTime(s.knockouts[i])))
             : "") +
@@ -1664,6 +1730,7 @@ function act(a, i) {
       show(
         "map",
         "Sky atlas",
+        (s.training?block(title("Safe practice","Repeat stage "+progress()+" to build Light, XP and levels. No injury or stage progress. When ready, resume at the beginning of this stage.")+gold("leaveTraining","Resume expedition")):block(title("Need to grow stronger?","Retreat one stage and train safely in exchange for 25% of your current Light.")+button("retreat","Retreat & train")))+
         "<p>Clear six spirits per stage. Every four stages reveal a new island. The sky repeats at higher stakes after stage 16.</p>" +
           E.islands
             .map((name, j) => {
@@ -1743,7 +1810,7 @@ document.addEventListener("click", (e) => {
   start();
   if (playing) {
     lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
   }
   if (e.target.closest("#appActions")) return;
   const b = e.target.closest("[data-act]");
@@ -1756,7 +1823,7 @@ document.addEventListener("keydown", (e) => {
   if (!playing || dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.code === "KeyG") {
     lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
     e.preventDefault();
     if (!e.repeat) {
       start();
@@ -1772,7 +1839,7 @@ document.addEventListener("keydown", (e) => {
     start();
     if (!e.repeat) {
       lastAction = Date.now();
-      idleFrom = { run: s.run, kills: s.kills };
+      idleFrom = { run: s.run, kills: s.allKills };
       hit();
     }
   }
@@ -1819,7 +1886,7 @@ function advance(now) {
     save();
     campSummary(
       s.run - idleFrom.run,
-      s.kills - idleFrom.kills,
+      s.allKills - idleFrom.kills,
       (now - lastAction) / 1000,
     );
   }
@@ -1875,7 +1942,7 @@ document.addEventListener("visibilitychange", () => {
     resetCombat();
   } else {
     last = lastAction = Date.now();
-    idleFrom = { run: s.run, kills: s.kills };
+    idleFrom = { run: s.run, kills: s.allKills };
     if (!waitingForCounter && !dialog.open) collect((last - s.time) / 1000);
     else save();
     if (playing) paint();

@@ -269,7 +269,7 @@ export function enemyHit(i, { amount, ko }) {
     y = a.top + a.height * 0.43,
     t = performance.now();
   const color = enemyColors[i];
-  label("−" + amount + " HP" + (ko ? " · KO" : ""), x, y, t, "#ffb0a4");
+  label(amount===0?"Practice": "−" + amount + " HP" + (ko ? " · KO" : ""), x, y, t, amount===0?"#95efe0":"#ffb0a4");
   if (calm) return;
   const push = i === 4 ? -0.15 : -0.08;
   player.animate(

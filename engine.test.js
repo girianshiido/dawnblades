@@ -38,7 +38,7 @@ test("overshoot, islands and bonds", () => {
   assert.equal(E.island(s), 1);
   assert(s.seen.every((n) => n === 4));
   s.bond = 1;
-  assert.equal(E.stats(s).tap, 1.24 * (1 + 0.7 * 0.025));
+  assert(Math.abs(E.stats(s).tap-1.24*(1+E.stats(s).passive*.025))<1e-10);
   simulateHit(s, 1e16);
   assert(s.kills > 96);
 });
@@ -306,8 +306,8 @@ test("levels grant real HP, reserves heal and a counter heals only the leader", 
   s.wounds = [20, 15, 12];
   E.tick(s, 5);
   assert.equal(E.health(s, 0), 16);
-  assert.equal(E.health(s, 1), 15);
-  assert.equal(E.health(s, 2), 23);
+  assert.equal(E.health(s, 1), 16);
+  assert.equal(E.health(s, 2), 24);
   assert(E.swap(s));
   assert.equal(s.leader, 1);
   E.tick(s, 2);
@@ -612,7 +612,7 @@ test("islands change rotation, recovery, prices and finisher power; guardian arm
   s.record = 24;
   assert(E.leadWith(s, 1));
   assert(s.ward);
-  assert.equal(E.reserveRate(s), 0.03);
+  assert(Math.abs(E.reserveRate(s)-.0375)<1e-10);
   const cost = E.cost(s, 1);
   s.kills = 48;
   s.record = 48;
@@ -677,11 +677,11 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
     "doctrine",
     "road",
     "forgeOrder",
-    "forgeAuto",
+    "forgeAuto","xp","runRecord","retreats","training",
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 3);
+  assert.equal(r.v, 4);
   for (const k of ["levels", "rest", "wounds", "light", "kills", "items"])
     assert.deepEqual(r[k], s[k]);
   assert(E.valid(r));
@@ -747,4 +747,67 @@ test("a regular strike cannot auto-counter or automatically prevent enemy hits",
   }
   assert(blows > 0);
   assert.equal(s.counters, 0);
+});
+test("a defeated expedition can retreat even with zero Light; keep all upgrades",()=>{
+ const s=E.fresh();Object.assign(s,{kills:30,record:30,runRecord:30,levels:[12,8,2],rest:[60,120,240],knockouts:[1,2,3],xp:[40,30,16],scales:[1,3,1],wounds:[20,20,20],run:15000,total:20000,light:0,drakeBond:2});
+ assert(E.defeated(s));assert(E.valid(s));assert(E.retreat(s));
+ assert(E.playable(s)&&s.training);assert.equal(s.light,0);assert.equal(s.kills,24);assert.equal(s.retreats,1);
+ assert.deepEqual(s.levels,[12,8,2]);assert.deepEqual(s.xp,[40,30,16]);assert.deepEqual(s.scales,[1,3,1]);assert.deepEqual(s.knockouts,[1,2,3]);
+ assert.deepEqual(s.wounds,[0,0,0]);assert.deepEqual(s.rest,[0,0,0]);assert.equal(s.drakeBond,2);assert.equal(E.available(s),0);assert(E.valid(s));assert(!E.retreat(s));
+});
+test("retreat costs 25% of current wallet and preserves run earnings, quick snapshots and mastery",()=>{
+ const s=E.fresh();Object.assign(s,{kills:19,record:19,light:4000,run:120000,xp:[48,0,0],items:[1,2,0,0,0,0,0,0]});
+ const quick=structuredClone(s);
+ assert(E.retreat(s));assert.equal(s.light,3000);assert.equal(s.run,120000);assert.equal(s.kills,12);assert.equal(E.mastery(s,0),2);
+ assert.equal(quick.light,4000);assert.equal(quick.kills,19);assert(E.leaveTraining(s));assert.equal(s.kills,12);assert(!s.training);assert.equal(s.runRecord,19);
+ assert(E.valid(s));
+});
+test("repeated practice circuits earn XP and Light, but neither stages nor drake scales",()=>{
+ const s=E.fresh();Object.assign(s,{kills:18,record:18,runRecord:18,levels:[20,15,5],light:100,run:100,scales:[0,3,0],drakeBond:1,bond:6,seen:[3,3,3,3,3,3]});
+ assert(E.retreat(s));const base=s.kills;const hp=E.maxHP(s,0), output=E.stats(s).ps;
+ const before={kills:s.allKills,light:s.light};
+ E.tick(s,3600,undefined,undefined,true);
+ assert(s.training&&!s.camp&&!E.defeated(s));assert(s.kills>=base&&s.kills<base+6);
+ assert(s.allKills>before.kills&&s.light>before.light);assert(E.maxHP(s,0)>hp&&E.stats(s).ps>output);
+ assert(s.xp.every(n=>n>0));assert(s.rest.every(n=>n===0));assert(s.wounds.every(n=>n===0));
+ assert.equal(s.record,18);assert.equal(s.runRecord,18);assert.equal(E.available(s),0);assert.equal(s.drakeBond,1);assert.equal(E.gain(s),0);assert(E.valid(s));
+ const snapshot=JSON.stringify(s);const reload=E.restore(JSON.parse(snapshot));assert.deepEqual(reload,JSON.parse(snapshot));assert(E.leaveTraining(reload));assert.equal(reload.kills,base);assert(E.valid(reload));assert(!reload.training);
+});
+test("replayed expedition stages never award duplicate scales or bond crystals",()=>{
+ const s=E.fresh();Object.assign(s,{kills:19,runRecord:19,record:19,light:500,bond:6,drakeBond:2,scales:[0,3,0],seen:[3,3,3,3,3,3]});
+ E.retreat(s);E.leaveTraining(s);assert.equal(s.kills,12);
+ while(s.kills<18) simulateHit(s,(E.hp(s)-s.progress)/E.damageMultiplier(s)+.0001);
+ assert.equal(E.available(s),0);assert.equal(s.drakeBond,2);
+ while(s.kills<24) simulateHit(s,(E.hp(s)-s.progress)/E.damageMultiplier(s)+.0001);
+ assert.equal(E.available(s),1);assert(s.drakeBond>2);assert(E.valid(s));
+});
+test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on rebirth",()=>{
+ const s=E.fresh();s.levels=[10,4,0];s.rest=[0,50,0];s.wounds=[0,36,0];s.xp=[11,2,0];
+ simulateHit(s,E.hp(s));assert(E.mastery(s,0)>=1);assert.deepEqual(s.xp.slice(1),[2,0]);
+ s.kills=18;s.record=18;s.runRecord=18;s.run=100000;s.retreats=4;
+ assert(E.rebirth(s));assert.deepEqual(s.xp,[0,0,0]);assert.equal(s.runRecord,0);assert.equal(s.retreats,0);
+});
+test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
+ const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
+ for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
+ const s=E.restore(raw);assert.equal(s.v,4);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,12);assert(E.valid(s));
+});
+test("an underpowered, penniless defeated party can progress past its wall with repeated training and zero guards",()=>{
+  const s=E.fresh();Object.assign(s,{kills:18,runRecord:18,record:18,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
+  let attempts=0,practice=0,cleared=false;
+  for(let t=0;t<1800;t++){
+    if(E.defeated(s)){
+      assert(E.retreat(s));attempts++;practice=0;
+    }
+    E.tick(s,1);
+    if(t%5===0)for(let j=0;j<100;j++){
+      const costs=[...s.levels.map((_,i)=>s.rest[i]?Infinity:E.price(s,i)),...s.items.map((_,i)=>E.cost(s,i))];
+      const i=costs.indexOf(Math.min(...costs));if(costs[i]>s.light)break;
+      if(!(i<3?E.recruit(s,i,1):E.buy(s,i-3)))break;
+    }
+    if(s.training&&++practice>=45)assert(E.leaveTraining(s));
+    assert(E.valid(s));
+    if(!s.training&&s.kills>=24){cleared=true;break;}
+  }
+  assert(cleared);assert(attempts>=2);assert.equal(s.counters,0);assert(s.xp.every(n=>n>0));
 });
