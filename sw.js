@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v3.3.0";
+const VERSION = "dawnblades-v3.4.0";
 const assets = [
   "./",
   "index.html",

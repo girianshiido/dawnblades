@@ -3,8 +3,8 @@ export { realms, realmCycle, realmSpan, species };
 // Dawnblades. Only impacts deal damage. Light accrues independently.
 export const heroes = [
   ["Kael", "Sunblade", 8, 0.35, "A spark becomes a flame."],
-  ["Mira", "Tidecaller", 180, 3, "Follow the song of the tide."],
-  ["Syl", "Starweaver", 3200, 18, "The stars remember every shot."],
+  ["Mira", "Tidecaller", 120, 3, "Follow the song of the tide."],
+  ["Syl", "Starweaver", 1800, 18, "The stars remember every shot."],
 ];
 export const islands = [
   "Skyreach Meadows",
@@ -64,7 +64,7 @@ export const gifts = [
   [
     "chest",
     "Head Start",
-    "Start each run with 5 extra levels on every hero.",
+    "Grant 5 levels to each hero now and at each Rebirth (hires included; KO levels wait).",
     3,
     2,
     12,
@@ -73,7 +73,7 @@ export const gifts = [
   [
     "bolt",
     "Guiding Star",
-    "Automatically buy the cheapest hero level every second. Can be paused.",
+    "Automatically invest in hero growth using your chosen strategy and reserve.",
     8,
     1,
     1,
@@ -89,13 +89,27 @@ export const fmt = (n) => {
 };
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 export const fresh = () => ({
-  v: 5,
+  v: 6,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
   boostCD: 0,
   ...vitalState(),
-  camp: false,
+  // Combat state including attacks that have been launched but not landed.
+  queuedHits: [],
+  customPattern: false,
+  autoHero: 0,
+  autoOrder: 0,
+  reserveBudget: 0.2,
+  skillCD: 0,
+  focusCD: 0,
+  enemyTurns: 0,
+  exposed: 0,
+  lastImpact: 0,
+  lastAttacker: 3,
+  repeats: 0,
+  venom: 0,
+  venomHero: 3,
   guardCD: 0,
   ward: false,
   mark: false,
@@ -162,7 +176,10 @@ export const strength = (s) =>
   Math.round(
     (6 + 3.2 * zone(s)) *
       [1, 0.82, 0.9, 1.1, 1.65, 1.48][spirit(s)] *
-      (spirit(s) === 5 && s.progress >= hp(s) / 2 ? 1.35 : 1) * monster(s).power,
+      (spirit(s) === 5 && s.progress >= hp(s) / 2 ? 1.35 : 1) * monster(s).power *
+      (enemyKind(s)==="dragon" && s.enemyTurns%2?1.35+.06*monster(s).evolution:1) *
+      (enemyKind(s)==="phoenix" && s.progress>=hp(s)/2?1.25:1) *
+      (enemyKind(s)==="heavy" && s.progress>=hp(s)/2?1.2:1),
   );
 export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
@@ -200,6 +217,19 @@ export function firstBack(s) {
   );
 }
 // The saved pattern never changes when a wounded party member needs a substitute.
+export function defaultPattern(s, force=false) {
+  if(s.customPattern && !force) return;
+  const ids=s.levels.map((n,i)=>n?i:-1).filter(i=>i>=0);
+  s.pattern=Array.from({length:3},(_,i)=>ids[i%ids.length]??0);
+  s.customPattern=false;
+}
+export function autoAttacker(s) {
+  for(let n=0;n<3;n++) {
+    const i=(s.autoHero+n)%3;
+    if(standing(s,i)) return i;
+  }
+  return s.leader;
+}
 export function syncParty(s) {
   if (!s.levels[s.leader]) s.leader = 0;
   if (down(s)) {
@@ -248,6 +278,7 @@ export function changeNote(s, slot) {
   for (let n = 1; n < 3; n++) {
     const id = (current + n) % 3;
     if (standing(s, id)) {
+      s.customPattern = true;
       s.pattern[slot] = id;
       syncParty(s);
       s.combo = 0;
@@ -299,15 +330,45 @@ export function restore(raw) {
       s.enemyClock = Math.min(enemyPeriod(s)-1e-8, s.enemyClock / oldPeriod * enemyPeriod(s));
     }
   }
+  if (s.v === 5) {
+    // All v5 saves retain their purchases, HP, earned rewards and tier.
+    s.v = 6;
+    s.customPattern = Array.isArray(s.pattern) && s.pattern.some(i=>i!==0);
+    // Preserve the fraction of health damaged when the late game curve changes.
+    if(Number.isFinite(s.progress)&&s.kills>90)
+      s.progress=s.progress/(Math.round(24*1.39**Math.min(1850,s.kills)*(s.kills%6===5?3:1)))*hp(s);
+    // v5 had no alternating dragon windup; convert elapsed fraction.
+    if (raw.v===5 && Number.isFinite(s.enemyClock)) {
+      s.enemyClock*=enemyKind(s)==="dragon"?.86:monster(s).rare?.94:1;
+    }
+    // A veteran's old tier may correspond to far fewer stages under 3.3.
+    // Keep every Rebirth and crystal, but align the target index with the
+    // deepest region reached so the update cannot strand the expedition.
+    if(Number.isSafeInteger(s.tier)&&Number.isSafeInteger(s.record)&&s.tier>0) {
+      let lo=0,hi=s.tier, reachable=Math.floor(s.record/6)+3;
+      while(lo<hi) {
+        const mid=Math.ceil((lo+hi)/2);
+        if(target(mid)[1]<=reachable) lo=mid; else hi=mid-1;
+      }
+      s.tier=Math.min(s.tier,lo);
+    }
+    // Old camps stopped before a fatal hit. Resume that same encounter.
+    if (s.boost) { s.charge=0; s.boostCD=boostLock(s); }
+    // Preserve completed accomplishments; correct geographic thresholds for future claims.
+    // Previously claimed rewards remain claimed.
+  }
+  delete s.camp;
   delete s.training;
   if (!valid(s)) return null;
+  if(raw.v!==6 && !s.customPattern) defaultPattern(s);
   syncParty(s);
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 5) return false;
+  if (!s || s.v !== 6) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
+    if(k==="queuedHits") continue;
     if (typeof v !== typeof x) return false;
     if (typeof v === "number" && (!Number.isFinite(x) || x < 0 || x > 1e290))
       return false;
@@ -355,13 +416,23 @@ export function valid(s) {
     Number.isSafeInteger(s.road) &&
     s.road <= s.record &&
     s.runRecord <= 1000000000 &&
-    s.boostCD <= overdriveLock &&
+    s.boostCD <= 42 &&
+    Number.isInteger(s.autoHero) && s.autoHero<3 &&
+    Number.isInteger(s.autoOrder) && s.autoOrder<heroPriorities.length &&
+    [0,.2,.4].includes(s.reserveBudget) &&
+    s.skillCD<=3 && s.focusCD<=1 && s.exposed<=4 && s.lastImpact<=10 &&
+    Number.isSafeInteger(s.enemyTurns) && s.lastAttacker<=3 && Number.isInteger(s.lastAttacker) &&
+    Number.isInteger(s.repeats) && s.repeats<=3 && s.venom<=6 && Number.isInteger(s.venomHero) && s.venomHero<=3 &&
+    Array.isArray(s.queuedHits) && s.queuedHits.length<=40 &&
+    s.queuedHits.every((h,i)=>h && Number.isFinite(h.remaining) && h.remaining>=0 && h.remaining<=2 &&
+      (i===0||h.remaining>=s.queuedHits[i-1].remaining) && Number.isInteger(h.hero) && h.hero>=0 && h.hero<3 &&
+      typeof h.finisher==="boolean" && Number.isInteger(h.note) && h.note>=0 && h.note<3 &&
+      h.finisher===(h.note===2) && Number.isFinite(h.amount) && h.amount>=0 && h.amount<=1e290) &&
     s.charge <= 100 &&
-    (!s.boost || (!s.charge && s.boostCD === overdriveLock)) &&
+    (!s.boost || (!s.charge && s.boostCD >= overdriveLock)) &&
     s.drakeBond <= Math.floor(furthest(s)/6) * 10 &&
     s.stageBond <= 10 &&
     s.pendingLevels.every((n, i) => n <= 60 && (!n || s.rest[i])) &&
-    (!s.camp || !defeated(s)) &&
     s.tier <= s.runs &&
     s.levels[0] >= 1 &&
     s.pattern.every((i) => i < 3) &&
@@ -399,7 +470,6 @@ export function retreat(s) {
   s.light=Math.max(0,s.light-loss);
   s.retreats=Math.min(Number.MAX_SAFE_INTEGER,s.retreats+1);
   s.kills=destination*6;
-  s.camp=false;
   // Recovery is the benefit paid for by the loss of Light and territory.
   for(let i=0;i<3;i++) {
     if(s.rest[i]) recover(s,i,s.rest[i]);
@@ -411,10 +481,11 @@ export function retreat(s) {
   return true;
 }
 function resetEncounter(s) {
-  const boostCD = s.boost > 0 ? overdriveLock : s.boostCD;
-  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,boostCD,stageBond:0});
+  const boostCD = s.boost > 0 ? Math.max(s.boostCD,boostLock(s)) : s.boostCD;
+  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,boostCD,stageBond:0,queuedHits:[],skillCD:0,focusCD:0,venom:0,venomHero:3,autoHero:0});
+  resetFoe(s);
 }
-export const island = (s) => Math.floor(zone(s) / 4) % 4;
+export const island = (s) => region(s).rule;
 export const regions = [
   ["Open skies", "Standard combat. Learn to build a team and guard."],
   [
@@ -458,8 +529,8 @@ export const reserveRate = (s) =>
 export const boostDuration = (s) =>
   12 + s.gifts[4] * 3 + (s.doctrine === 4 ? 6 : 0);
 export const familiarRoad = (s) =>
-  s.runs >= 6 && s.kills + 24 < s.road
-    ? Math.min(12, 1 + (s.road - s.kills - 24) / 12)
+  s.runs >= 2 && s.kills + 12 < s.road
+    ? Math.min(20, 1 + (s.road - s.kills - 12) / 9)
     : 1;
 
 export const spirit = (s) =>
@@ -469,7 +540,7 @@ export const monster = s => encounter(s.kills,spirit(s));
 export const region = s => realms[regionIndex(s)];
 export const hp = (s) =>
   Math.round(
-    24 * 1.39 ** Math.min(1850, s.kills) * (s.kills % 6 === 5 ? 3 : 1),
+    24 * 1.39 ** Math.min(90,s.kills) * 1.25 ** Math.min(2400,Math.max(0,s.kills-90)) * (s.kills % 6 === 5 ? 3 : 1),
   );
 export const traits = [
   "tap power",
@@ -481,32 +552,24 @@ export const traits = [
 ];
 export const rank = (s, i) => Math.floor(Math.log2(1 + s.seen[i]));
 export const bonus = (s, i) => (s.bond === i + 1 ? 1 + rank(s, i) * 0.12 : 1);
-// A stage has six spirits and costs about 7.2 times the preceding stage.
-// After the first circuit, spread the steps across progressively more runs.
-const gates = [
-  [85000, 3],
-  [20e6, 6],
-  [1.2e9, 8],
-  [110e9, 10],
-  [5e12, 12],
-  [42e12, 13],
-  [650e12, 14],
-  [3e15, 15],
-];
+// Each stage has six fights. The late curve softens after stage 15;
+// the first circuit is reached by the tenth target.
+const stageGates = [3,5,7,9,11,13,15,18,21,24];
 export function target(tier) {
-  if (tier < gates.length) return gates[tier];
-  const extra = 4 * Math.log2(tier / 8);
-  return [Math.ceil(25e15 * 7.2 ** extra), 16 + Math.floor(extra)];
+  const boss = stageGates[tier] ?? 24+Math.floor(5*Math.log2(1+(tier-9)/2));
+  // The regional journey advances across 10 runs; subsequent circuits slow.
+  const light=85000 * 6.4 ** Math.min(12,boss-3) * 3.8 ** Math.max(0,boss-15) * (tier>=10?1+.08*(tier-9):1);
+  return [Math.min(1e275,Math.ceil(light)),boss];
 }
+export const clearedBosses=s=>Math.floor(furthest(s)/6);
 export const gain = (s) => {
-  const [light, dragons] = target(s.tier);
-  if (s.run < light || zone(s) < dragons) return 0;
+  const [light, bosses] = target(s.tier);
+  if (s.run < light || clearedBosses(s) < bosses) return 0;
+  const extra=clearedBosses(s)-bosses;
   const base = 1 + 1.5 * s.tier + 0.5 * Math.log2(s.run / light);
-  return Math.floor(
-    base * (1 + 0.2 * s.items[6]) * (1 + s.drakeBond / Math.max(1, Math.floor(furthest(s)/6))),
-  );
+  return Math.floor(base * (1+.20*extra) * (1 + 0.2 * s.items[6]) * (1 + s.drakeBond / Math.max(1,clearedBosses(s))));
 };
-export const aura = (s) => 1 + Math.sqrt(s.earned) * 0.32;
+export const aura = (s) => (1 + Math.sqrt(s.earned) * 0.32) * (1.23 ** Math.min(30,s.runs));
 export const price = (s, i, n = 1) =>
   Math.ceil(
     (heroes[i][2] *
@@ -535,7 +598,7 @@ export function recruit(s, i, qty) {
   s.light -= cost;
   const hired = !s.levels[i];
   s.levels[i] += n;
-  if (hired) syncParty(s);
+  if (hired) { defaultPattern(s); syncParty(s); }
   return true;
 }
 export function cost(s, i, permanent = false) {
@@ -566,7 +629,7 @@ export function buy(s, i, permanent = false) {
         }
         return Math.min(1800, n + 5);
       });
-      syncParty(s);
+      defaultPattern(s); syncParty(s);
     }
   } else s.items[i]++;
   return true;
@@ -574,7 +637,7 @@ export function buy(s, i, permanent = false) {
 export const arts = [
   ["Sunbreak", "Triple the Light from this strike."],
   ["Moonwell", "Add one second of hero production."],
-  ["Starfall", "Double this strike and charge Overdrive by 10 extra points."],
+  ["Starfall", "Double this strike; measured hits charge Overdrive by 5 extra points."],
 ];
 export const paths = [
   ["sword", "Flame", "+35% tap power", 0.35],
@@ -596,11 +659,11 @@ const power = (s, i) => 1 + s.scales[i] * paths[i][3];
 export function refrain(chain) {
   const count = new Set(chain).size;
   if (count === 1)
-    return ["Solo", "+100% to " + heroes[chain[0]][0] + "’s production", 0];
-  if (count === 2) return ["Duet", "+60% tap power", 1];
+    return ["Solo", "+50% focused output (×2 with one recruit)", 0];
+  if (count === 2) return ["Duet", "+25% tap power", 1];
   return chain[1] === (chain[0] + 1) % 3
-    ? ["Harmony", "+25% hero output", 2]
-    : ["Rhapsody", "+60% chest rewards", 3];
+    ? ["Harmony", "+75% hero output", 2]
+    : ["Rhapsody", "+30% output, +60% chests", 3];
 }
 export function stats(s) {
   const f = s.items,
@@ -614,7 +677,7 @@ export function stats(s) {
     1.45 ** f[1] *
     1.5 ** g[1] *
     (s.doctrine === 2 ? 1.25 : 1) *
-    (mode === 2 ? 1.25 : 1) *
+    (mode === 2 ? 1.75 : mode === 3 ? 1.3 : 1) *
     2 **
       (s.rest.some(Boolean)
         ? 0
@@ -627,14 +690,14 @@ export function stats(s) {
         experienceBonus(s,i) *
         2 ** Math.floor(n / 15) *
         chorus *
-        (mode === 0 && s.chain[0] === i ? 2 : 1),
+        (mode === 0 && s.chain[0] === i ? (s.levels.filter(Boolean).length===1?2:1.5) : 1) * (s.venom>0 && s.venomHero===i ? .75 : 1),
   );
   const passive = each.reduce((a, b) => a + b, 0);
   const tap =
     passive === 0
       ? 0
       : (universal * 2 ** (f[0] + g[0]) + passive * (0.025 + 0.025 * f[2])) *
-        (mode === 1 ? 1.6 : 1) *
+        (mode === 1 ? 1.25 : 1) *
         bonus(s, 0) *
         power(s, 0);
   const ghost =
@@ -657,19 +720,51 @@ export function stats(s) {
   };
 }
 const cap = (x) => Math.min(1e280, x);
-export const damageMultiplier = (s, piercing = false) =>
-  familiarRoad(s) * (spirit(s) === 3 && !piercing ? 0.55 : 1);
-function damage(s, amount, st, piercing = false) {
+// Attack rules refer to the displayed species, rather than only its bond.
+export const enemyKind=s=>{
+  const m=monster(s);
+  if(m.id===21) return "venom";
+  if([9,20].includes(m.id)) return "spectre";
+  if(m.id===11) return "phoenix";
+  if([22,29].includes(m.id)) return "astral";
+  if(m.style==="dragon") return "dragon";
+  return ["regen","swift","drain","armour","heavy","boss"][m.family];
+};
+const secondPhase=s=>s.progress>=hp(s)/2;
+export function enemyTrait(s) {
+  const kind=enemyKind(s), evo=monster(s).evolution;
+  const labels={regen:"Regen · 3s without hits",swift:"Quick strike",drain:"Drains Focus",
+    armour:s.exposed?"Armour exposed":"Armour · Parry or finisher",
+    heavy:secondPhase(s)?"Furious heavy blow":"Heavy blow", venom:""};
+  Object.assign(labels,{venom:"Venom · −25% output",spectre:"Repeat resistance",
+    phoenix:secondPhase(s)?"Phase II · Blazing flame":"Phase I · Solar flame",
+    dragon:s.enemyTurns%2?"Dragon breath · Heavy":"Tail sweep · Fast",
+    astral:"Overdrive drain",boss:secondPhase(s)?"Boss · Enraged":"Boss"});
+  return labels[kind]+(monster(s).rare?" · +60% loot":"");
+}
+function resetFoe(s) {
+  Object.assign(s,{enemyTurns:0,exposed:0,lastImpact:0,lastAttacker:3,repeats:0});
+}
+export const damageMultiplier = (s, piercing = false, hero=3) =>
+  familiarRoad(s) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
+  (enemyKind(s)==="spectre" && !piercing && hero!==3 && s.lastAttacker===hero ? Math.max(.45,1-(.15+.04*monster(s).evolution)*(s.repeats+1)) : 1);
+function damage(s, amount, st, piercing = false, hero=3) {
   let loot = 0,
     dealt = 0;
   // Convert the remaining raw damage separately for each enemy. Familiar
   // road bonuses and guardian armour must not leak into later encounters.
   let left = amount;
-  while (left > 0 && s.kills < 1850) {
-    const multiplier = damageMultiplier(s, piercing),
+  let cleared=0;
+  while (left > 0 && cleared<1000 && s.kills < 1000000000) {
+    const multiplier = damageMultiplier(s, piercing,hero),
       goal = hp(s);
     const remaining = Math.max(0, goal - s.progress);
     const hit = left * multiplier;
+    s.lastImpact=0;
+    if(hero!==3) {
+      s.repeats=s.lastAttacker===hero?Math.min(3,s.repeats+1):0;
+      s.lastAttacker=hero;
+    }
     const contribution = Math.min(hit, remaining);
     // Credit the fraction of this spirit's HP actually damaged with the
     // Drake bonded; bank the six contributions only when its stage clears.
@@ -686,7 +781,7 @@ function damage(s, amount, st, piercing = false) {
     s.progress = 0;
     const dragon=spirit(s)===5;
     // Replayed stages give ordinary Light and experience, but never duplicate scales or bond crystals.
-    loot += goal * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.4 : 1);
+    loot += goal * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.6 : 1);
     if (dragon) {
       if (zone(s) >= Math.floor(furthest(s)/6)) s.drakeBond += s.stageBond;
       s.stageBond = 0;
@@ -695,16 +790,15 @@ function damage(s, amount, st, piercing = false) {
     for(let i=0;i<3;i++) if(standing(s,i)) s.xp[i]=Math.min(Number.MAX_SAFE_INTEGER,s.xp[i]+xp);
     s.seen[spirit(s)]++;
     s.enemyClock = 0;
+    resetFoe(s);
+    cleared++;
     s.allKills++;
     s.kills++;
     s.runRecord=Math.max(s.runRecord,s.kills);
     s.record = Math.max(s.record,s.kills);
   }
-  if (s.kills >= 1850 && left > 0) {
-    const extra = left * damageMultiplier(s, piercing);
-    dealt += extra;
-    s.progress = (s.progress + extra) % hp(s);
-  }
+  // At astronomical values limit work per impact, not the total number of fights.
+  // HP plateaus beyond the safe exponential range; rewards and encounters continue.
   earn(s, loot);
   return { dealt, loot };
 }
@@ -713,7 +807,8 @@ function earn(s, amount) {
   s.run = cap(s.run + amount);
   s.total = cap(s.total + amount);
 }
-export const enemyPeriod = (s) => [7.1, 5.6, 6.3, 6.8, 7.8, 5.2][spirit(s)] * monster(s).tempo;
+export const enemyPeriod = (s) => [7.1,5.6,6.3,6.8,7.8,5.2][spirit(s)] * monster(s).tempo *
+  (enemyKind(s)==="dragon" ? (s.enemyTurns%2?1.18:.86) : 1);
 export const threat = (s) =>
   down(s) ? Infinity : enemyPeriod(s) - s.enemyClock;
 export const warningWindow = (s) =>
@@ -727,7 +822,7 @@ export const incomingDamage = (s) =>
     Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)),
   );
 export function guard(s) {
-  if (down(s) || s.camp || s.guardCD > 1e-8) return null;
+  if (down(s) || s.guardCD > 1e-8) return null;
   s.guardCD = guardCooldown(s);
   if (!canCounter(s)) return { kind: "early" };
   const perfect = threat(s) <= perfectWindow;
@@ -736,8 +831,11 @@ export function guard(s) {
     return { kind: "block" };
   }
   s.enemyClock = 0;
+  s.enemyTurns++;
   s.ward = false;
   s.counters++;
+  if(enemyKind(s)==="armour") s.exposed=4;
+  addCharge(s,8);
   s.wounds[s.leader] = Math.max(
     0,
     s.wounds[s.leader] -
@@ -747,17 +845,9 @@ export function guard(s) {
   s.focus += 0.18;
   s.pendingPower = cap(s.pendingPower + 0.18 * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
-  const result = damage(s, st.tap * 1.5 + burst, st, true);
+  const result = damage(s, st.tap * 1.8 + burst, st, true,s.leader);
   return { kind: "perfect", hero: s.leader, counter: true, burst, ...result };
 }
-export function breakCamp(s) {
-  if (!s.camp) return false;
-  s.camp = false;
-  // A new windup begins when the team leaves camp. Injuries and enemy HP stay.
-  s.enemyClock = 0;
-  return true;
-}
-
 export const period = (s) =>
   1.35 +
   1.05 /
@@ -791,45 +881,52 @@ export function nextStrike(s, st = stats(s)) {
 }
 // Reserve the note and parry on input. Resolve Light, Focus and HP at contact.
 export function prepare(s) {
-  if (down(s) || s.camp) return null;
+  if (down(s)) return null;
   const hit = nextStrike(s);
   s.taps++;
   s.combo = (s.combo + 1) % 3;
   return hit;
 }
 export const overdriveLock = 15;
+export const boostLock=s=>Math.max(overdriveLock,boostDuration(s));
 export function addCharge(s, amount) {
-  if (s.boost <= 0) s.charge = Math.min(100, s.charge + amount);
+  if (s.boost <= 0 && !down(s)) s.charge = Math.min(100, s.charge + amount);
 }
 export function land(s, hit) {
-  if (!hit || s.camp || !standing(s, hit.hero)) return null;
+  if (!hit || defeated(s) || !standing(s, hit.hero)) return null;
   const st = stats(s);
-  addCharge(s,2.5 * bonus(s, 3) * (1 + 0.3 * s.items[4]) + (hit.finisher && hit.hero === 2 ? 10 : 0));
+  const rhythm=s.focusCD<=1e-8;
+  if(rhythm) {
+    s.focusCD=.85;
+    addCharge(s,2.5 * bonus(s,3)*(1+.3*s.items[4]) + (hit.finisher && hit.hero===2?5:0));
+  }
   if (hit.note === 0) s.mark = false;
   if (hit.note === 1) {
-    if (hit.hero === 0) s.ward = true;
-    if (hit.hero === 1)
+    if (hit.hero === 0 && !s.skillCD) {s.ward=true;s.skillCD=3;}
+    if (hit.hero === 1 && !s.skillCD) {
+      s.skillCD=3;
       s.wounds = s.wounds.map((w, i) =>
         i !== s.leader && standing(s, i)
           ? Math.max(0, w - maxHP(s, i) * 0.05)
           : w,
       );
+    }
     if (hit.hero === 2) s.mark = true;
   }
   const amount = hit.amount * (hit.finisher && s.mark ? 1.35 : 1);
   if (hit.finisher) s.mark = false;
   earn(s, amount);
-  const added = hit.note === 0 && hit.hero === 0 ? 0.13 : 0.1;
-  if (hit.note === 0 && hit.hero === 1)
+  const added = !rhythm?0:hit.note === 0 && hit.hero === 0 ? 0.13 : 0.1;
+  if (rhythm && hit.note === 0 && hit.hero === 1)
     s.wounds[s.leader] = Math.max(
       0,
       s.wounds[s.leader] - maxHP(s, s.leader) * 0.006,
     );
-  if (hit.note === 0 && hit.hero === 2) addCharge(s,3);
+  if (rhythm && hit.note === 0 && hit.hero === 2) addCharge(s,3);
   s.focus += added;
   s.pendingPower = cap(s.pendingPower + added * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
-  return { ...hit, burst, ...damage(s, amount + burst, st, hit.finisher) };
+  return { ...hit, burst, ...damage(s, amount + burst, st, hit.finisher,hit.hero) };
 }
 export function strike(s) {
   if (down(s)) {
@@ -840,19 +937,77 @@ export function strike(s) {
 }
 
 export function overdrive(s) {
-  if (down(s) || s.camp || s.boost > 0 || s.boostCD > 0 || s.charge < 100) return false;
+  if (down(s) || s.boost > 0 || s.boostCD > 0 || s.charge < 100) return false;
   s.charge = 0;
   s.boost = boostDuration(s);
-  s.boostCD = overdriveLock;
+  s.boostCD = boostLock(s);
   return true;
 }
-// Split both live and offline time at the same combat and economy boundaries.
-// Enemy blows delay the release of power, never delete it or touch the wallet.
+// A loaded or hidden game resumes the exact combat state. Only existing KO
+// countdowns are wall-clock based. A defeated party can never wake itself.
+export function elapseKO(s,seconds) {
+  if(defeated(s) || !Number.isFinite(seconds) || seconds<=0) return;
+  for(let i=0;i<3;i++) if(s.rest[i]) recover(s,i,seconds);
+}
+export function queueStrike(s,hit,seconds) {
+  if(!hit||s.queuedHits.length>=40) return false;
+  const remaining=Math.max(0,Math.min(2,seconds),s.queuedHits.at(-1)?.remaining??0);
+  s.queuedHits.push({...hit,remaining});
+  return true;
+}
+export const heroPriorities=["Balanced","Return on investment","Milestones","Survival","Recruit team"];
+function simulated(s) {
+  return {...s,levels:s.levels.slice(),items:s.items.slice(),pattern:s.pattern.slice(),chain:s.chain.slice()};
+}
+export function estimateHero(s,i,n=1) {
+  if(s.rest[i]||s.levels[i]+n>1800) return null;
+  const t=simulated(s);
+  t.levels[i]+=n;
+  if(!s.levels[i]) {defaultPattern(t);syncParty(t);}
+  return {production:stats(t).ps-stats(s).ps,hp:maxHP(t,i)-maxHP(s,i),cost:price(s,i,n)};
+}
+function chooseHero(s) {
+  const budget=s.light*(1-s.reserveBudget);
+  const candidates=s.levels.flatMap((n,i)=>{
+    if(s.rest[i]||n===1800)return [];
+    const amount=s.autoOrder===2&&n?Math.min(1800-n,15-n%15):1;
+    const q=estimateHero(s,i,amount);
+    if(!q||q.cost>budget)return [];
+    const roi=Math.max(0,q.production)/q.cost;
+    const score=s.autoOrder===3?(i===s.leader?3:1)*q.hp/q.cost:
+      s.autoOrder===4&&!n?Infinity:
+      s.autoOrder===0?roi*(n?1:3):roi;
+    return [{i,amount,score}];
+  });
+  // Save for a new recruit or for the next multiplier instead of draining the purse.
+  if(s.autoOrder===4&&s.levels.some(n=>!n)&&!candidates.some(c=>!s.levels[c.i])) {
+    const affordable=candidates.filter(c=>price(s,c.i,c.amount)<=s.light*.1);
+    candidates.splice(0,candidates.length,...affordable);
+  }
+  if(!candidates.length)return;
+  candidates.sort((a,b)=>b.score-a.score);
+  recruit(s,candidates[0].i,candidates[0].amount);
+}
+function chooseForge(s) {
+  const order=priorities[s.forgeOrder][1], base=stats(s), budget=s.light*Math.min(.25,1-s.reserveBudget);
+  const choices=order.flatMap((i,j)=>{
+    const c=cost(s,i);if(!Number.isFinite(c)||c>budget)return [];
+    const t=simulated(s);t.items[i]++;
+    const next=stats(t);
+    const weighted=(Math.max(0,next.ps-base.ps)+Math.max(0,next.tap-base.tap)*1.5+
+      base.ps*Math.max(0,next.loot-base.loot)+(i===4?base.ps*.05:0)+(i===6?base.ps*.08:0))/c;
+    return [{i,score:weighted*(1+(order.length-j)/4)}];
+  });
+  choices.sort((a,b)=>b.score-a.score);
+  if(choices.length)buy(s,choices[0].i);
+}
+// Split active time at attack, recovery, status and economy boundaries.
 export function tick(s, dt, onImpact, onEnemy, offline = false) {
+  if(offline) {elapseKO(s,dt);return 0;}
   let left = Math.min(28800, Math.max(0, dt)),
     loot = 0;
   const epsilon = 1e-9;
-  while (left > epsilon && !defeated(s) && !s.camp) {
+  while (left > epsilon && !defeated(s)) {
     const heroAuto = s.auto && s.gifts[5],
       forgeAuto = s.forgeAuto && automationUnlocked(s);
     const auto = heroAuto || forgeAuto;
@@ -867,8 +1022,19 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       s.rest[0] || Infinity,
       s.rest[1] || Infinity,
       s.rest[2] || Infinity,
+      s.queuedHits[0]?.remaining??Infinity,
+      s.venom||Infinity,
+      s.exposed||Infinity,
+      enemyKind(s)==="regen" && s.lastImpact<3 ? 3-s.lastImpact : Infinity,
     );
     const st = stats(s);
+    if(enemyKind(s)==="regen" && s.lastImpact>=3)
+      s.progress=Math.max(0,s.progress-hp(s)*(.012+.006*monster(s).evolution)*step);
+    s.lastImpact=Math.min(10,s.lastImpact+step);
+    for(const k of ["skillCD","focusCD","exposed","venom"]) {
+      s[k]=Math.max(0,s[k]-step);if(s[k]<epsilon)s[k]=0;
+    }
+    for(const h of s.queuedHits) h.remaining=Math.max(0,h.remaining-step);
     if (s.boost === 0) s.peak = Math.max(s.peak, st.ps);
     earn(s, st.ps * step);
     s.pendingPower = cap(s.pendingPower + st.ps * step);
@@ -891,22 +1057,13 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
     s.boost = Math.max(0, s.boost - step);
     if (s.boost < epsilon) s.boost = 0;
     if (s.focus >= 1 - epsilon) {
-      const result = damage(s, discharge(s), st);
+      const hero=autoAttacker(s);
+      s.autoHero=(hero+1)%3;
+      const result = damage(s, discharge(s), st,false,hero);
       loot += result.loot;
-      onImpact?.({ ...result, hero: s.leader });
+      onImpact?.({ ...result, hero });
     }
     if (threat(s) < epsilon) {
-      // Offline retreat occurs before the last lethal impact. Do not lose the
-      // earnings from time already simulated, advance recovery, or replay it.
-      if (
-        offline &&
-        s.levels.filter((_, i) => standing(s, i)).length === 1 &&
-        health(s, s.leader) <= incomingDamage(s)
-      ) {
-        s.camp = true;
-        s.enemyClock = 0;
-        break;
-      }
       const loss = Math.min(
         s.focus,
         [0.25, 0.18, 0.55, 0.28, 0.45, 0.38][spirit(s)],
@@ -914,28 +1071,25 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       s.focus -= loss;
       s.enemyClock = 0;
       const blow = wound(s);
+      s.enemyTurns++;
+      if(enemyKind(s)==="phoenix" && s.progress>=hp(s)/2) s.enemyClock=.65;
+      if(enemyKind(s)==="venom") {s.venom=4+monster(s).evolution;s.venomHero=blow.victim;}
+      if(enemyKind(s)==="astral"&&!s.boost) s.charge=Math.max(0,s.charge-(12+4*monster(s).evolution));
       onEnemy?.(spirit(s), loss, blow);
       if (defeated(s)) break;
+    }
+    while(s.queuedHits.length && s.queuedHits[0].remaining<=epsilon && !defeated(s)) {
+      const queued=s.queuedHits.shift();
+      const landed=land(s,queued);
+      if(landed) {loot+=landed.loot;onImpact?.(landed);}
     }
     s.beat += step;
     if (s.beat >= 1 - epsilon) {
       const b = Math.floor(s.beat + epsilon);
       s.step = (s.step + b) % 3;
       s.beat = Math.max(0, s.beat - b);
-      if (heroAuto) {
-        const p = s.levels.map((n, i) =>
-          n === 1800 || s.rest[i] ? Infinity : price(s, i),
-        );
-        if (Math.min(...p) !== Infinity)
-          recruit(s, p.indexOf(Math.min(...p)), 1);
-      }
-      if (forgeAuto) {
-        const order = priorities[s.forgeOrder][1];
-        // Preserve a share of the wallet for hero growth. Earlier choices
-        // get first refusal, but very expensive items never block all others.
-        const choice = order.find((i) => cost(s, i) <= s.light * 0.25);
-        if (choice !== undefined) buy(s, choice);
-      }
+      if(heroAuto) chooseHero(s);
+      if(forgeAuto) chooseForge(s);
     }
     left -= step;
   }
@@ -953,7 +1107,7 @@ export function rebirth(s) {
     ...vitalState(),
     pendingLevels: [0, 0, 0],
     xp:[0,0,0],runRecord:0,retreats:0,boostCD:0,
-    camp: false,
+    queuedHits:[],autoHero:0,skillCD:0,focusCD:0,enemyTurns:0,exposed:0,lastImpact:0,lastAttacker:3,repeats:0,venom:0,venomHero:3,
     guardCD: 0,
     ward: false,
     mark: false,
@@ -980,22 +1134,27 @@ export function rebirth(s) {
     step: 0,
   };
   Object.assign(s, next);
+  defaultPattern(s);
   syncParty(s);
   return true;
 }
 export const goals = [
   ["First sparks", "Tap 25 times", "taps", 25],
   ["Together", "Reach level 1 with all three heroes", "team", 1],
-  ["Dragon hunter", "Clear the first stage", "record", 6],
+  ["Boss hunter", "Clear the first stage", "record", 6],
   ["Starlight", "Earn 10K Light in total", "total", 10000],
   ["A fresh start", "Rebirth for the first time", "runs", 1],
   ["In bloom", "Reach Blossom Shrine", "record", 24],
   ["Fast hands", "Tap 40 times in ten seconds", "best", 40],
   ["Kindred spirits", "Reach level 25 with all heroes", "team", 25],
   ["Wildfire", "Reach Emberfall Keep", "record", 48],
-  ["Constellation", "Reach the Palace of Stars", "record", 72],
-  ["Everlasting", "Complete all four islands", "record", 96],
-  ["Second sky", "Clear two full circuits", "record", 192],
+  ["Constellation", "Reach the Palace of Stars", "record", 120],
+  ["Everlasting", "Complete all twelve realms", "record", 144],
+  ["Second sky", "Clear two full circuits", "record", 288],
+  ["Far horizons", "Reach Sunscar Canyon", "record", 72],
+  ["Cloudwalker", "Reach Celestial Isles", "record", 96],
+  ["Beyond the stars", "Reach Astral Citadel", "record", 132],
+  ["Sword and shield", "Perform 50 perfect parries", "counters", 50],
 ];
 export function ready(s, i) {
   const [, , key, n] = goals[i];

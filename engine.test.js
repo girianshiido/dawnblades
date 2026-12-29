@@ -60,7 +60,7 @@ test("rebirth is gated and preserves permanent bonuses", () => {
   assert.equal(E.aura(s), aura);
   assert(E.valid(JSON.parse(JSON.stringify(s))));
 });
-test("offline matches foreground including boost and auto-buy and caps at 8 hours", () => {
+test("large active ticks match small active ticks, including boost and auto-buy", () => {
   const s = E.fresh();
   s.levels = [4, 5, 0];
   s.charge = 100;
@@ -146,7 +146,7 @@ test("all 27 arrangements play in order and trigger the correct third art", () =
     assert.equal(c.amount, [3 * tap, tap + passive, 2 * tap][c.hero]);
     assert.equal(
       s.charge,
-      7.5 + (c.hero === 2 ? 10 : 0) + (a.hero === 2 ? 3 : 0),
+      2.5 + (a.hero === 2 ? 3 : 0),
     );
     assert.equal(s.combo, 0);
   }
@@ -369,7 +369,7 @@ test("KO backoff is individual, stops at 8 minutes, supports Rally and clears on
   assert.deepEqual(s.knockouts, [0, 0, 0]);
   assert.deepEqual(s.rest, [0, 0, 0]);
 });
-test("an eight hour absence respects recovery and matches small ticks", () => {
+test("long active tick matches small ones through Game Over", () => {
   const s = E.fresh();
   s.levels = [2, 2, 2];
   s.kills = 60;
@@ -391,12 +391,13 @@ test("a resting reserve earns Light, a KO hero earns none until recovery", () =>
   s.kills = 30;
   s.wounds = [0, 5, 27];
   s.rest = [0, 0, 2];
-  assert.deepEqual(E.stats(s).each, [0.7, 3, 0]);
+  assert(Math.abs(E.stats(s).each[0]-.525)<1e-10);
+  assert.deepEqual(E.stats(s).each.slice(1),[3,0]);
   E.tick(s, 2);
-  assert.equal(s.light, 7.4);
+  assert(Math.abs(s.light-7.05)<1e-10);
   assert.equal(E.stats(s).each[2], 18);
   E.tick(s, 0.1);
-  assert(Math.abs(s.light - 9.57) < 1e-8);
+  assert(Math.abs(s.light - 9.2025) < 1e-8);
 });
 test("solo or duo KO allows Rally with no Light even with an echo", () => {
   for (const size of [1, 2]) {
@@ -529,41 +530,22 @@ test("manual and automatic recruitment preserve the current healthy leader", () 
   assert(E.recruit(s, 2, 1));
   assert.equal(s.leader, 1);
 });
-test("any recruited size can lose after the tutorial, but offline always camps", () => {
-  for (let n = 1; n <= 3; n++) {
-    const s = E.fresh();
-    s.kills = 12;
-    s.record = 12;
-    s.levels = [1, n >= 2 ? 1 : 0, n >= 3 ? 1 : 0];
-    s.wounds = [29, n >= 2 ? 24 : 0, n >= 3 ? 27 : 0];
-    s.rest = [0, n >= 2 ? 20 : 0, n >= 3 ? 25 : 0];
-    s.enemyClock = E.enemyPeriod(s) - 0.1;
-    const active = structuredClone(s);
-    E.tick(active, 1);
+test("any recruited size can lose after the tutorial; absence changes only KO recovery", () => {
+  for(let n=1;n<=3;n++) {
+    const s=E.fresh();
+    Object.assign(s,{kills:12,record:12,runRecord:12,levels:[1,n>=2?1:0,n>=3?1:0],wounds:[29,n>=2?24:0,n>=3?27:0],rest:[0,n>=2?20:0,n>=3?25:0]});
+    s.enemyClock=E.enemyPeriod(s)-.1;
+    const active=structuredClone(s);
+    E.tick(active,1);
     assert(E.defeated(active));
-    assert(!E.playable(active));
-    const snapshots = [60, 300, 3600].map((t) => {
-      const c = structuredClone(s);
-      E.tick(c, t, undefined, undefined, true);
-      return c;
-    });
-    for (const c of snapshots) {
-      assert(c.camp);
-      assert(!E.defeated(c));
-      assert(c.run > s.run);
-      assert.equal(c.wounds[0], 29);
-      assert(E.valid(c));
-      const before = structuredClone(c);
-      E.tick(c, 28800, undefined, undefined, true);
-      assert.deepEqual(c, before);
-    }
-    assert.deepEqual(snapshots[0], snapshots[1]);
-    assert.deepEqual(snapshots[1], snapshots[2]);
-    const c = E.restore(snapshots[2]);
-    assert(E.breakCamp(c));
-    assert.equal(E.health(c, 0), 1);
-    assert.equal(c.progress, snapshots[2].progress);
-    assert.equal(c.light, snapshots[2].light);
+    const fallen=structuredClone(active);
+    E.tick(active,3600,undefined,undefined,true);
+    assert.deepEqual(active,fallen);
+    const paused=structuredClone(s);
+    E.tick(paused,3600,undefined,undefined,true);
+    assert(!E.defeated(paused));assert.equal(paused.wounds[0],29);
+    for(const key of ["run","light","progress","enemyClock","focus","charge","boost","boostCD","guardCD","kills","enemyTurns","xp","items","levels"]) assert.deepEqual(paused[key],s[key],key);
+    assert(paused.rest.every(t=>t===0));assert(E.valid(paused));
   }
 });
 test("Aether Drake crystal bonus records each bonded dragon only", () => {
@@ -627,7 +609,7 @@ test("islands change rotation, recovery, prices and finisher power; guardian arm
   assert.equal(E.damageMultiplier(s), 0.55);
   assert.equal(E.damageMultiplier(s, true), 1);
 });
-test("Dawn paths unlock progressively; forge automation starts only after first circuit", () => {
+test("Dawn paths and benefit-ranked forge automation unlock progressively", () => {
   const s = E.fresh();
   assert(!E.chooseDoctrine(s, 1));
   s.runs = 1;
@@ -640,7 +622,7 @@ test("Dawn paths unlock progressively; forge automation starts only after first 
   assert(E.chooseDoctrine(s, 4));
   s.road = s.record = 95;
   assert(E.familiarRoad(s) > 1);
-  s.kills = 72;
+  s.kills = 84;
   assert.equal(E.familiarRoad(s), 1);
   s.kills = 0;
   s.light = 1e6;
@@ -653,7 +635,7 @@ test("Dawn paths unlock progressively; forge automation starts only after first 
   );
   s.record = 96;
   E.tick(s, 1);
-  assert.equal(s.items[1], 1);
+  assert.equal(s.items.reduce((a,b)=>a+b,0),1);
   assert(E.valid(s));
 });
 test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", () => {
@@ -681,7 +663,7 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 5);
+  assert.equal(r.v, 6);
   for (const k of ["levels", "rest", "wounds", "light", "kills", "items"])
     assert.deepEqual(r[k], s[k]);
   assert(E.valid(r));
@@ -790,7 +772,7 @@ test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on r
 test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
  const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
  for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
- const s=E.restore(raw);assert.equal(s.v,5);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,12);assert(E.valid(s));
+ const s=E.restore(raw);assert.equal(s.v,6);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,12);assert(E.valid(s));
 });
 test("an underpowered, penniless defeated party can progress past its wall with repeated setbacks and zero guards",()=>{
   const s=E.fresh();Object.assign(s,{kills:18,runRecord:18,record:18,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
@@ -811,17 +793,18 @@ test("an underpowered, penniless defeated party can progress past its wall with 
   assert(cleared);assert(attempts>=2);assert.equal(s.counters,0);assert(s.xp.every(n=>n>0));
 });
 
-test("Overdrive cannot recharge while active and always waits 15 seconds after expiration",()=>{
+test("Overdrive cannot recharge while active and cooldown grows with duration",()=>{
  const s=E.fresh();s.levels=[50,50,50];s.items[4]=8;s.pattern=[2,2,2];E.syncParty(s);s.gifts[4]=8;s.charge=100;
- assert(E.overdrive(s));const duration=E.boostDuration(s);assert.equal(s.boostCD,15);
+ assert(E.overdrive(s));const duration=E.boostDuration(s),lock=E.boostLock(s);assert.equal(s.boostCD,lock);
  for(let t=0;t<duration;t++){for(let j=0;j<20;j++)E.strike(s);E.tick(s,1);if(s.boost)assert.equal(s.charge,0);}
- assert.equal(s.boost,0);assert.equal(s.boostCD,15);assert.equal(s.charge,0);
- for(let i=0;i<100;i++)E.strike(s);assert.equal(s.charge,100);assert(!E.overdrive(s));
- E.tick(s,14.99);assert(!E.overdrive(s));E.tick(s,.01);assert(E.overdrive(s));assert(E.valid(s));
+ assert.equal(s.boost,0);assert.equal(s.boostCD,lock);assert.equal(s.charge,0);
+ for(let i=0;i<100;i++)E.strike(s);assert(s.charge<100);assert(!E.overdrive(s));
+ for(let t=0;t<lock-1;t++){E.strike(s);E.tick(s,1);}
+ assert(!E.overdrive(s));E.tick(s,1);assert(E.overdrive(s));assert(E.valid(s));
 });
 test("legacy training and active overdrive migrate with progress, no double penalty and no instant recharge",()=>{
  const s=E.fresh();Object.assign(s,{v:4,training:true,kills:13,record:18,runRecord:18,light:500,levels:[10,4,0],boost:4,charge:100,boostCD:0});
- const r=E.restore(s);assert.equal(r.v,5);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,13);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
+ const r=E.restore(s);assert.equal(r.v,6);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,13);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
 });
 test("12 realms introduce 30 distinct species, colored evolutions, rare rewards and coherent enemy scale",()=>{
  const s=E.fresh(),realms=new Set(),ids=new Set(),variants=new Set();let rare=0;
@@ -831,4 +814,85 @@ test("12 realms introduce 30 distinct species, colored evolutions, rare rewards 
   if(m.family===5)assert(m.height>1.5);
  }
  assert.equal(realms.size,12);assert.equal(ids.size,30);assert.equal(variants.size,3);assert(rare>0);
+});
+
+
+test("queued attacks are exact on save, load and pause, and contact occurs only after remaining active time",()=>{
+ const s=E.fresh();s.progress=E.hp(s)-.5;
+ const hit=E.prepare(s);assert(E.queueStrike(s,hit,.35));
+ const before=structuredClone(s);
+ const restored=E.restore(JSON.parse(JSON.stringify(s)));
+ assert.deepEqual(restored,before);assert.equal(restored.kills,0);
+ E.tick(restored,3600,undefined,undefined,true);
+ assert.deepEqual(restored,before);
+ E.tick(restored,.34);assert.equal(restored.kills,0);
+ E.tick(restored,.01);assert.equal(restored.kills,1);
+ assert.equal(restored.queuedHits.length,0);assert(E.valid(restored));
+ assert(!E.valid({...s,queuedHits:[{hero:8,remaining:.1,note:0,finisher:false,amount:10}]}));
+});
+test("default formation changes when heroes join, custom refrain survives KO and Rebirth",()=>{
+ const s=E.fresh();s.light=10000;
+ assert(E.recruit(s,1,1));assert.deepEqual(s.pattern,[0,1,0]);
+ assert(E.recruit(s,2,1));assert.deepEqual(s.pattern,[0,1,2]);
+ assert(E.changeNote(s,0));const custom=s.pattern.slice();
+ assert(s.customPattern);
+ s.rest[1]=60;s.wounds[1]=E.maxHP(s,1);E.syncParty(s);
+ E.elapseKO(s,60);assert.deepEqual(s.pattern,custom);
+ E.defaultPattern(s,true);E.syncParty(s);assert.deepEqual(s.pattern,[0,1,2]);
+ assert(!s.customPattern);
+});
+test("automatic impacts rotate among conscious heroes without changing the defensive leader",()=>{
+ const s=E.fresh();s.levels=[10,5,4];E.defaultPattern(s);E.syncParty(s);
+ E.leadWith(s,2);
+ const log=[];E.tick(s,7,h=>log.push(h.hero));
+ assert.deepEqual(log.slice(0,3),[0,1,2]);assert.equal(s.leader,2);
+ s.rest[1]=60;s.wounds[1]=E.maxHP(s,1);E.syncParty(s);
+ log.length=0;E.tick(s,5,h=>log.push(h.hero));
+ assert(log.length>0&&log.every(i=>i!==1));
+});
+test("Rebirth eligibility and earned seals survive defeat; extra bosses increase gain",()=>{
+ const s=E.fresh();Object.assign(s,{kills:18,runRecord:18,record:18,run:85000,light:300,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60]});
+ const before=E.gain(s);assert(before>0);assert(E.retreat(s));assert.equal(s.kills,12);assert.equal(E.gain(s),before);
+ s.run=1e6;s.runRecord=36;assert(E.gain(s)>before);
+});
+test("geographic rules and achievement thresholds use all twelve realms on every circuit",()=>{
+ const s=E.fresh();
+ for(let k=0;k<6*E.realmCycle*3;k++){s.kills=k;assert.equal(E.island(s),E.region(s).rule);}
+ for(const [i,n] of [[9,120],[10,144],[11,288]]){s.record=n-1;assert(!E.ready(s,i));s.record=n;assert(E.ready(s,i));}
+ assert.equal(E.target(9)[1],24);
+});
+test("new species mechanics: armour exposure, venom, astral drain, spectre resistance and regeneration",()=>{
+ const s=E.fresh();
+ const seek=kind=>{for(let k=0;k<144;k++){s.kills=k;if(E.enemyKind(s)===kind)return;}throw Error(kind);};
+ seek("armour");s.levels=[10,1,1];s.enemyClock=E.enemyPeriod(s)-.2;s.progress=0;
+ const oldKill=s.kills,before=E.damageMultiplier(s);assert(E.guard(s)?.kind==="perfect");assert.equal(s.kills,oldKill);assert(s.exposed>0);assert(E.damageMultiplier(s)>before);
+ // Test repeat reduction without relying on killing the chosen enemy.
+ seek("spectre");s.lastAttacker=0;s.repeats=3;s.progress=0;s.exposed=0;
+ assert(E.damageMultiplier(s,false,0)<E.damageMultiplier(s,false,1));
+ seek("venom");s.enemyClock=E.enemyPeriod(s)-.1;s.focus=0;s.pendingPower=0;s.progress=0;
+ E.tick(s,.1);assert(s.venom>0);assert.equal(s.venomHero,s.leader);
+ seek("astral");s.enemyClock=E.enemyPeriod(s)-.1;s.charge=50;s.progress=0;
+ E.tick(s,.1);assert(s.charge<50);
+ const t=E.fresh();t.progress=10;t.lastImpact=3;E.tick(t,.2);assert(t.progress<10);
+});
+test("rapid taps preserve their direct Light and damage but cannot spam charge or Focus",()=>{
+ const s=E.fresh();for(let i=0;i<30;i++)E.strike(s);
+ assert(s.light>25);assert(s.charge<=5.5);assert(s.focus<=.13+1e-9);
+ const c=s.charge;E.tick(s,.86);E.strike(s);assert(s.charge>c);
+});
+test("3.3 camp save migrates in place, keeps rewards, HP, and percentage of late foe damaged",()=>{
+ const s=E.fresh();Object.assign(s,{v:5,camp:true,kills:143,record:143,runRecord:143,light:1e12,levels:[100,80,60],opened:[9,10],progress:24*1.39**143*3*.25,rest:[0,0,30],wounds:[5,5,100]});
+ const r=E.restore(s);assert(r);assert.equal(r.v,6);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
+ assert(Math.abs(r.progress/E.hp(r)-.25)<1e-9);assert.deepEqual(r.levels,s.levels);
+ assert.deepEqual(r.wounds,s.wounds);assert(E.valid(r));
+});
+test("fights continue past the old 1850-kill ceiling",()=>{
+ const s=E.fresh();s.kills=s.record=s.runRecord=1850;
+ simulateHit(s,E.hp(s)/E.damageMultiplier(s)*1.01);
+ assert(s.kills>1850);assert(s.allKills>0);assert(E.valid(s));
+});
+
+test("veteran migration aligns much older target indices without wiping permanent rewards",()=>{
+ const s=E.fresh();Object.assign(s,{v:5,runs:29,tier:29,record:132,kills:100,runRecord:100,earned:125,shards:33,light:10e15});
+ const r=E.restore(s);assert(r);assert.equal(r.runs,29);assert.equal(r.earned,125);assert.equal(r.shards,33);assert(E.target(r.tier)[1]<=25);assert(E.valid(r));
 });

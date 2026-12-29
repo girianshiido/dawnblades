@@ -47,8 +47,8 @@ export const realms = Object.freeze([
   region("Crimson Hollow",7,[21,6,9,10,23,25],3),
   region("Celestial Isles",9,[24,12,2,19,26,11],0),
   region("Moonlit Ruins",10,[0,7,20,10,18,25],0),
-  region("Palace of Stars",3,[24,1,9,3,23,22],1),
-  region("Astral Citadel",11,[14,15,17,19,23,29],1),
+  region("Palace of Stars",3,[24,1,9,3,23,22],3),
+  region("Astral Citadel",11,[14,15,17,19,23,29],3),
 ]);
 export const realmSpan = 2;
 export const realmCycle = realms.length * realmSpan;
@@ -64,8 +64,8 @@ export function encounter(kills, family){
   const hue=rare?35:evolution===0?0:evolution===1?((id%2?1:-1)*60):((id%2?1:-1)*145);
   const name=(rare?"Gilded ":evolution===1?"Awakened ":evolution===2?"Ascendant ":"")+base.name;
   const result=Object.freeze({ ...base,id,name,evolution,hue,rare,sky:realm.sky,realm:realm.name,
-    tempo:base.tempo*(evolution===1?.96:evolution===2?.90:1),
-    power:base.power*(evolution===1?1.06:evolution===2?1.13:1)*(rare?1.05:1),
+    tempo:base.tempo*(evolution===1?.96:evolution===2?.90:1)*(rare?.94:1),
+    power:base.power*(evolution===1?1.06:evolution===2?1.13:1)*(rare?1.15:1),
     art:id<6 && ![2,3,4].includes(id)?"art/m"+id+".webp":"art/beast"+id+".webp",
   });
   cache.set(key,result);return result;
