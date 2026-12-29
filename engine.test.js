@@ -681,7 +681,7 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 4);
+  assert.equal(r.v, 5);
   for (const k of ["levels", "rest", "wounds", "light", "kills", "items"])
     assert.deepEqual(r[k], s[k]);
   assert(E.valid(r));
@@ -751,31 +751,31 @@ test("a regular strike cannot auto-counter or automatically prevent enemy hits",
 test("a defeated expedition can retreat even with zero Light; keep all upgrades",()=>{
  const s=E.fresh();Object.assign(s,{kills:30,record:30,runRecord:30,levels:[12,8,2],rest:[60,120,240],knockouts:[1,2,3],xp:[40,30,16],scales:[1,3,1],wounds:[20,20,20],run:15000,total:20000,light:0,drakeBond:2});
  assert(E.defeated(s));assert(E.valid(s));assert(E.retreat(s));
- assert(E.playable(s)&&s.training);assert.equal(s.light,0);assert.equal(s.kills,24);assert.equal(s.retreats,1);
+ assert(E.playable(s));assert(!("training" in s));assert.equal(s.light,0);assert.equal(s.kills,24);assert.equal(s.retreats,1);
  assert.deepEqual(s.levels,[12,8,2]);assert.deepEqual(s.xp,[40,30,16]);assert.deepEqual(s.scales,[1,3,1]);assert.deepEqual(s.knockouts,[1,2,3]);
  assert.deepEqual(s.wounds,[0,0,0]);assert.deepEqual(s.rest,[0,0,0]);assert.equal(s.drakeBond,2);assert.equal(E.available(s),0);assert(E.valid(s));assert(!E.retreat(s));
 });
 test("retreat costs 25% of current wallet and preserves run earnings, quick snapshots and mastery",()=>{
- const s=E.fresh();Object.assign(s,{kills:19,record:19,light:4000,run:120000,xp:[48,0,0],items:[1,2,0,0,0,0,0,0]});
+ const s=E.fresh();Object.assign(s,{kills:19,record:19,light:4000,run:120000,rest:[60,0,0],wounds:[30,0,0],xp:[48,0,0],items:[1,2,0,0,0,0,0,0]});
  const quick=structuredClone(s);
  assert(E.retreat(s));assert.equal(s.light,3000);assert.equal(s.run,120000);assert.equal(s.kills,12);assert.equal(E.mastery(s,0),2);
- assert.equal(quick.light,4000);assert.equal(quick.kills,19);assert(E.leaveTraining(s));assert.equal(s.kills,12);assert(!s.training);assert.equal(s.runRecord,19);
+ assert.equal(quick.light,4000);assert.equal(quick.kills,19);assert(!E.defeated(s));assert.equal(s.kills,12);assert.equal(s.runRecord,19);
  assert(E.valid(s));
 });
-test("repeated practice circuits earn XP and Light, but neither stages nor drake scales",()=>{
- const s=E.fresh();Object.assign(s,{kills:18,record:18,runRecord:18,levels:[20,15,5],light:100,run:100,scales:[0,3,0],drakeBond:1,bond:6,seen:[3,3,3,3,3,3]});
- assert(E.retreat(s));const base=s.kills;const hp=E.maxHP(s,0), output=E.stats(s).ps;
- const before={kills:s.allKills,light:s.light};
- E.tick(s,3600,undefined,undefined,true);
- assert(s.training&&!s.camp&&!E.defeated(s));assert(s.kills>=base&&s.kills<base+6);
- assert(s.allKills>before.kills&&s.light>before.light);assert(E.maxHP(s,0)>hp&&E.stats(s).ps>output);
- assert(s.xp.every(n=>n>0));assert(s.rest.every(n=>n===0));assert(s.wounds.every(n=>n===0));
- assert.equal(s.record,18);assert.equal(s.runRecord,18);assert.equal(E.available(s),0);assert.equal(s.drakeBond,1);assert.equal(E.gain(s),0);assert(E.valid(s));
- const snapshot=JSON.stringify(s);const reload=E.restore(JSON.parse(snapshot));assert.deepEqual(reload,JSON.parse(snapshot));assert(E.leaveTraining(reload));assert.equal(reload.kills,base);assert(E.valid(reload));assert(!reload.training);
+test("normal battles after a setback yield XP and Light, but do not grant duplicate rewards",()=>{
+ const s=E.fresh();Object.assign(s,{kills:18,record:18,runRecord:18,levels:[20,15,5],rest:[60,60,60],wounds:[144,80,47],light:100,run:100,scales:[0,3,0],drakeBond:1,bond:6,seen:[3,3,3,3,3,3]});
+ assert(E.retreat(s));assert.equal(s.kills,12);assert(!("training" in s));
+ const before=s.light; const hp=E.maxHP(s,0);
+ for(let i=0;i<6;i++)simulateHit(s,(E.hp(s)-s.progress)/E.damageMultiplier(s)+.0001);
+ assert.equal(s.kills,18);assert.equal(s.record,18);assert.equal(s.runRecord,18);assert.equal(E.available(s),0);assert.equal(s.drakeBond,1);
+ assert(s.light>before);assert(s.xp.every(n=>n>0));assert(E.maxHP(s,0)>hp);
+ const prev=E.health(s,s.leader);
+ s.enemyClock=E.enemyPeriod(s)-.01;E.tick(s,.01);
+ assert(E.health(s,s.leader)<prev);assert(E.valid(s));
 });
 test("replayed expedition stages never award duplicate scales or bond crystals",()=>{
- const s=E.fresh();Object.assign(s,{kills:19,runRecord:19,record:19,light:500,bond:6,drakeBond:2,scales:[0,3,0],seen:[3,3,3,3,3,3]});
- E.retreat(s);E.leaveTraining(s);assert.equal(s.kills,12);
+ const s=E.fresh();Object.assign(s,{kills:19,runRecord:19,record:19,light:500,rest:[60,0,0],wounds:[30,0,0],bond:6,drakeBond:2,scales:[0,3,0],seen:[3,3,3,3,3,3]});
+ assert(E.retreat(s));assert.equal(s.kills,12);
  while(s.kills<18) simulateHit(s,(E.hp(s)-s.progress)/E.damageMultiplier(s)+.0001);
  assert.equal(E.available(s),0);assert.equal(s.drakeBond,2);
  while(s.kills<24) simulateHit(s,(E.hp(s)-s.progress)/E.damageMultiplier(s)+.0001);
@@ -790,14 +790,14 @@ test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on r
 test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
  const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
  for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
- const s=E.restore(raw);assert.equal(s.v,4);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,12);assert(E.valid(s));
+ const s=E.restore(raw);assert.equal(s.v,5);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,12);assert(E.valid(s));
 });
-test("an underpowered, penniless defeated party can progress past its wall with repeated training and zero guards",()=>{
+test("an underpowered, penniless defeated party can progress past its wall with repeated setbacks and zero guards",()=>{
   const s=E.fresh();Object.assign(s,{kills:18,runRecord:18,record:18,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
-  let attempts=0,practice=0,cleared=false;
+  let attempts=0,cleared=false;
   for(let t=0;t<1800;t++){
     if(E.defeated(s)){
-      assert(E.retreat(s));attempts++;practice=0;
+      assert(E.retreat(s));attempts++;
     }
     E.tick(s,1);
     if(t%5===0)for(let j=0;j<100;j++){
@@ -805,9 +805,30 @@ test("an underpowered, penniless defeated party can progress past its wall with 
       const i=costs.indexOf(Math.min(...costs));if(costs[i]>s.light)break;
       if(!(i<3?E.recruit(s,i,1):E.buy(s,i-3)))break;
     }
-    if(s.training&&++practice>=45)assert(E.leaveTraining(s));
     assert(E.valid(s));
-    if(!s.training&&s.kills>=24){cleared=true;break;}
+    if(s.kills>=24){cleared=true;break;}
   }
   assert(cleared);assert(attempts>=2);assert.equal(s.counters,0);assert(s.xp.every(n=>n>0));
+});
+
+test("Overdrive cannot recharge while active and always waits 15 seconds after expiration",()=>{
+ const s=E.fresh();s.levels=[50,50,50];s.items[4]=8;s.pattern=[2,2,2];E.syncParty(s);s.gifts[4]=8;s.charge=100;
+ assert(E.overdrive(s));const duration=E.boostDuration(s);assert.equal(s.boostCD,15);
+ for(let t=0;t<duration;t++){for(let j=0;j<20;j++)E.strike(s);E.tick(s,1);if(s.boost)assert.equal(s.charge,0);}
+ assert.equal(s.boost,0);assert.equal(s.boostCD,15);assert.equal(s.charge,0);
+ for(let i=0;i<100;i++)E.strike(s);assert.equal(s.charge,100);assert(!E.overdrive(s));
+ E.tick(s,14.99);assert(!E.overdrive(s));E.tick(s,.01);assert(E.overdrive(s));assert(E.valid(s));
+});
+test("legacy training and active overdrive migrate with progress, no double penalty and no instant recharge",()=>{
+ const s=E.fresh();Object.assign(s,{v:4,training:true,kills:13,record:18,runRecord:18,light:500,levels:[10,4,0],boost:4,charge:100,boostCD:0});
+ const r=E.restore(s);assert.equal(r.v,5);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,13);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
+});
+test("12 realms introduce 30 distinct species, colored evolutions, rare rewards and coherent enemy scale",()=>{
+ const s=E.fresh(),realms=new Set(),ids=new Set(),variants=new Set();let rare=0;
+ for(let k=0;k<6*E.realmCycle*3;k++){
+  s.kills=k;const m=E.monster(s);realms.add(E.regionIndex(s));ids.add(m.id);variants.add(m.evolution);
+  assert.equal(m.family,E.spirit(s));assert(m.height>0&&m.tempo>0);if(m.rare)rare++;
+  if(m.family===5)assert(m.height>1.5);
+ }
+ assert.equal(realms.size,12);assert.equal(ids.size,30);assert.equal(variants.size,3);assert(rare>0);
 });

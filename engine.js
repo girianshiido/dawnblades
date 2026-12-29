@@ -1,3 +1,5 @@
+import { encounter, realmIndex, realms, realmCycle, realmSpan, species } from "./bestiary.js";
+export { realms, realmCycle, realmSpan, species };
 // Dawnblades. Only impacts deal damage. Light accrues independently.
 export const heroes = [
   ["Kael", "Sunblade", 8, 0.35, "A spark becomes a flame."],
@@ -87,11 +89,11 @@ export const fmt = (n) => {
 };
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 export const fresh = () => ({
-  v: 4,
+  v: 5,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
-  training: false,
+  boostCD: 0,
   ...vitalState(),
   camp: false,
   guardCD: 0,
@@ -160,13 +162,13 @@ export const strength = (s) =>
   Math.round(
     (6 + 3.2 * zone(s)) *
       [1, 0.82, 0.9, 1.1, 1.65, 1.48][spirit(s)] *
-      (spirit(s) === 5 && s.progress >= hp(s) / 2 ? 1.35 : 1),
+      (spirit(s) === 5 && s.progress >= hp(s) / 2 ? 1.35 : 1) * monster(s).power,
   );
 export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
 // The first stage is a protected tutorial. Afterwards every recruited party faces the same stakes.
 export const defeated = (s) =>
-  !s.training && (s.kills >= 6 || s.rest.every((t) => t > 0)) &&
+  (s.kills >= 6 || s.rest.every((t) => t > 0)) &&
   s.levels.every((n, i) => !n || s.rest[i] > 0);
 // A save from an older release can already contain three KOs.
 // It is a valid record of defeat, but never a playable save.
@@ -231,7 +233,7 @@ export function rally(s) {
 }
 function wound(s) {
   const victim = s.leader,
-    amount = s.training ? 0 : incomingDamage(s);
+    amount = incomingDamage(s);
   s.ward = false;
   s.wounds[victim] = Math.min(maxHP(s, victim), s.wounds[victim] + amount);
   const ko = !health(s, victim);
@@ -285,12 +287,25 @@ export function restore(raw) {
     s.v = 4;
     s.runRecord = s.kills;
   }
+  if (s.v === 4) {
+    // Migrate old safety-training saves into ordinary combat without paying
+    // a second penalty. Keep their Light, HP, levels and encounter damage.
+    s.v = 5;
+    if (s.boost > 0) { s.charge = 0; s.boostCD = overdriveLock; }
+    // Preserve the fraction of the incoming windup with the new bestiary.
+    if (Number.isFinite(s.enemyClock) && Number.isSafeInteger(s.kills)) {
+      const oldPeriod = [7.1,5.6,6.3,6.8,7.8,5.2][spirit(s)];
+      if(s.enemyClock<0||s.enemyClock>=oldPeriod)return null;
+      s.enemyClock = Math.min(enemyPeriod(s)-1e-8, s.enemyClock / oldPeriod * enemyPeriod(s));
+    }
+  }
+  delete s.training;
   if (!valid(s)) return null;
   syncParty(s);
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 4) return false;
+  if (!s || s.v !== 5) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if (typeof v !== typeof x) return false;
@@ -340,7 +355,9 @@ export function valid(s) {
     Number.isSafeInteger(s.road) &&
     s.road <= s.record &&
     s.runRecord <= 1000000000 &&
-    (!s.training || (!s.camp && s.levels.every((n,i)=>!n || !s.rest[i]))) &&
+    s.boostCD <= overdriveLock &&
+    s.charge <= 100 &&
+    (!s.boost || (!s.charge && s.boostCD === overdriveLock)) &&
     s.drakeBond <= Math.floor(furthest(s)/6) * 10 &&
     s.stageBond <= 10 &&
     s.pendingLevels.every((n, i) => n <= 60 && (!n || s.rest[i])) &&
@@ -376,13 +393,12 @@ export const furthest = (s) => Math.max(s.runRecord,s.kills);
 export const retreatStage = (s) => Math.max(0,zone(s)-1);
 export const retreatCost = (s) => s.light*.25;
 export function retreat(s) {
-  if (!s || s.training) return false;
+  if (!s || !defeated(s)) return false;
   const destination=retreatStage(s), loss=retreatCost(s);
   s.runRecord=furthest(s);
   s.light=Math.max(0,s.light-loss);
   s.retreats=Math.min(Number.MAX_SAFE_INTEGER,s.retreats+1);
   s.kills=destination*6;
-  s.training=true;
   s.camp=false;
   // Recovery is the benefit paid for by the loss of Light and territory.
   for(let i=0;i<3;i++) {
@@ -395,16 +411,9 @@ export function retreat(s) {
   return true;
 }
 function resetEncounter(s) {
-  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,stageBond:0});
+  const boostCD = s.boost > 0 ? overdriveLock : s.boostCD;
+  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,boostCD,stageBond:0});
 }
-export function leaveTraining(s) {
-  if(!s.training) return false;
-  s.kills=zone(s)*6;
-  s.training=false;
-  resetEncounter(s);
-  return true;
-}
-
 export const island = (s) => Math.floor(zone(s) / 4) % 4;
 export const regions = [
   ["Open skies", "Standard combat. Learn to build a team and guard."],
@@ -455,6 +464,9 @@ export const familiarRoad = (s) =>
 
 export const spirit = (s) =>
   s.kills % 6 === 5 ? 5 : ((s.kills % 6) + zone(s) * 2) % 5;
+export const regionIndex = s => realmIndex(s.kills);
+export const monster = s => encounter(s.kills,spirit(s));
+export const region = s => realms[regionIndex(s)];
 export const hp = (s) =>
   Math.round(
     24 * 1.39 ** Math.min(1850, s.kills) * (s.kills % 6 === 5 ? 3 : 1),
@@ -488,7 +500,7 @@ export function target(tier) {
 }
 export const gain = (s) => {
   const [light, dragons] = target(s.tier);
-  if (s.training || s.run < light || zone(s) < dragons) return 0;
+  if (s.run < light || zone(s) < dragons) return 0;
   const base = 1 + 1.5 * s.tier + 0.5 * Math.log2(s.run / light);
   return Math.floor(
     base * (1 + 0.2 * s.items[6]) * (1 + s.drakeBond / Math.max(1, Math.floor(furthest(s)/6))),
@@ -661,7 +673,7 @@ function damage(s, amount, st, piercing = false) {
     const contribution = Math.min(hit, remaining);
     // Credit the fraction of this spirit's HP actually damaged with the
     // Drake bonded; bank the six contributions only when its stage clears.
-    if (!s.training && zone(s) >= Math.floor(furthest(s)/6) && s.bond === 6)
+    if (zone(s) >= Math.floor(furthest(s)/6) && s.bond === 6)
       s.stageBond += ((contribution / goal) * (bonus(s, 5) - 1)) / 6;
     if (hit < remaining) {
       s.progress += hit;
@@ -673,11 +685,10 @@ function damage(s, amount, st, piercing = false) {
     left = Math.max(0, left - remaining / multiplier);
     s.progress = 0;
     const dragon=spirit(s)===5;
-    // Training pays half chest value, normal passive Light and XP. It
-    // cannot progress the map or farm repeat Drake scales / crystal bonus.
-    loot += goal * st.loot * (dragon ? 2 : 1) * (s.training?.5:1);
+    // Replayed stages give ordinary Light and experience, but never duplicate scales or bond crystals.
+    loot += goal * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.4 : 1);
     if (dragon) {
-      if (!s.training && zone(s) >= Math.floor(furthest(s)/6)) s.drakeBond += s.stageBond;
+      if (zone(s) >= Math.floor(furthest(s)/6)) s.drakeBond += s.stageBond;
       s.stageBond = 0;
     }
     const xp=(1+zone(s))*(dragon?3:1);
@@ -685,18 +696,9 @@ function damage(s, amount, st, piercing = false) {
     s.seen[spirit(s)]++;
     s.enemyClock = 0;
     s.allKills++;
-    if (s.training && dragon) {
-      // A practice circuit repeats; excess damage never leaps past its
-      // boundary or loops indefinitely when veterans one-shot encounters.
-      s.kills=zone(s)*6;
-      left=0;
-      break;
-    }
     s.kills++;
-    if (!s.training) {
-      s.runRecord=Math.max(s.runRecord,s.kills);
-      s.record = Math.max(s.record,s.kills);
-    }
+    s.runRecord=Math.max(s.runRecord,s.kills);
+    s.record = Math.max(s.record,s.kills);
   }
   if (s.kills >= 1850 && left > 0) {
     const extra = left * damageMultiplier(s, piercing);
@@ -711,7 +713,7 @@ function earn(s, amount) {
   s.run = cap(s.run + amount);
   s.total = cap(s.total + amount);
 }
-export const enemyPeriod = (s) => [7.1, 5.6, 6.3, 6.8, 7.8, 5.2][spirit(s)];
+export const enemyPeriod = (s) => [7.1, 5.6, 6.3, 6.8, 7.8, 5.2][spirit(s)] * monster(s).tempo;
 export const threat = (s) =>
   down(s) ? Infinity : enemyPeriod(s) - s.enemyClock;
 export const warningWindow = (s) =>
@@ -795,15 +797,14 @@ export function prepare(s) {
   s.combo = (s.combo + 1) % 3;
   return hit;
 }
+export const overdriveLock = 15;
+export function addCharge(s, amount) {
+  if (s.boost <= 0) s.charge = Math.min(100, s.charge + amount);
+}
 export function land(s, hit) {
   if (!hit || s.camp || !standing(s, hit.hero)) return null;
   const st = stats(s);
-  s.charge = Math.min(
-    100,
-    s.charge +
-      2.5 * bonus(s, 3) * (1 + 0.3 * s.items[4]) +
-      (hit.finisher && hit.hero === 2 ? 10 : 0),
-  );
+  addCharge(s,2.5 * bonus(s, 3) * (1 + 0.3 * s.items[4]) + (hit.finisher && hit.hero === 2 ? 10 : 0));
   if (hit.note === 0) s.mark = false;
   if (hit.note === 1) {
     if (hit.hero === 0) s.ward = true;
@@ -824,7 +825,7 @@ export function land(s, hit) {
       0,
       s.wounds[s.leader] - maxHP(s, s.leader) * 0.006,
     );
-  if (hit.note === 0 && hit.hero === 2) s.charge = Math.min(100, s.charge + 3);
+  if (hit.note === 0 && hit.hero === 2) addCharge(s,3);
   s.focus += added;
   s.pendingPower = cap(s.pendingPower + added * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
@@ -839,9 +840,10 @@ export function strike(s) {
 }
 
 export function overdrive(s) {
-  if (down(s) || s.camp || s.boost > 0 || s.charge < 100) return false;
+  if (down(s) || s.camp || s.boost > 0 || s.boostCD > 0 || s.charge < 100) return false;
   s.charge = 0;
   s.boost = boostDuration(s);
+  s.boostCD = overdriveLock;
   return true;
 }
 // Split both live and offline time at the same combat and economy boundaries.
@@ -858,6 +860,7 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
     const step = Math.min(
       left,
       s.boost || Infinity,
+      !s.boost && s.boostCD > 0 ? s.boostCD : Infinity,
       auto ? 1 - s.beat : Infinity,
       cycle * (1 - s.focus),
       threat(s),
@@ -879,10 +882,11 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
           s.wounds[i] - step * maxHP(s, i) * reserveRate(s),
         );
     }
-    s.charge = Math.min(
-      100,
-      s.charge + step * bonus(s, 3) * (1 + 0.3 * s.items[4]),
-    );
+    if (!s.boost) {
+      addCharge(s,step * bonus(s, 3) * (1 + 0.3 * s.items[4]));
+      s.boostCD = Math.max(0,s.boostCD - step);
+      if (s.boostCD < epsilon) s.boostCD = 0;
+    }
     s.guardCD = Math.max(0, s.guardCD - step);
     s.boost = Math.max(0, s.boost - step);
     if (s.boost < epsilon) s.boost = 0;
@@ -895,7 +899,7 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       // Offline retreat occurs before the last lethal impact. Do not lose the
       // earnings from time already simulated, advance recovery, or replay it.
       if (
-        offline && !s.training &&
+        offline &&
         s.levels.filter((_, i) => standing(s, i)).length === 1 &&
         health(s, s.leader) <= incomingDamage(s)
       ) {
@@ -905,7 +909,7 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       }
       const loss = Math.min(
         s.focus,
-        [0.25, 0.18, 0.55, 0.28, 0.45, 0.38][spirit(s)]*(s.training?.5:1),
+        [0.25, 0.18, 0.55, 0.28, 0.45, 0.38][spirit(s)],
       );
       s.focus -= loss;
       s.enemyClock = 0;
@@ -948,7 +952,7 @@ export function rebirth(s) {
     echo,
     ...vitalState(),
     pendingLevels: [0, 0, 0],
-    xp:[0,0,0],runRecord:0,retreats:0,training:false,
+    xp:[0,0,0],runRecord:0,retreats:0,boostCD:0,
     camp: false,
     guardCD: 0,
     ward: false,

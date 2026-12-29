@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v3.1.0";
+const VERSION = "dawnblades-v3.2.0";
 const assets = [
   "./",
   "index.html",
@@ -8,7 +8,7 @@ const assets = [
   "stage.js",
   "style.css",
   "manifest.webmanifest",
-  "skyward.mp3",
+  "bestiary.js",
   "pwa.js",
   "icon.png",
   "icon512.webp",
@@ -18,12 +18,17 @@ const assets = [
 ];
 for (const [type, n] of Object.entries({
   action: 3,
-  sky: 4,
+  sky: 12,
   h: 3,
   face: 3,
   m: 6,
 }))
   for (let i = 0; i < n; i++) assets.push("art/" + type + i + ".webp");
+for(let i=2;i<30;i++)if(i<5||i>=6)assets.push("art/beast"+i+".webp");
+for(const id of [0,1,5])for(let f=0;f<4;f++)assets.push("art/pose"+id+"-"+f+".webp");
+const effects=["sword","star","claw","parry","vanish","coin","surge","roar"].map(n=>"audio/"+n+".mp3");
+assets.push(...effects);
+const music=["title","journey","battle","rebirth"].map(n=>"audio/"+n+".mp3");
 // v1 has no update control. Bootstrap those clients once. Future builds
 // stay in the waiting state until the player chooses Update.
 self.oninstall = (e) =>
@@ -39,6 +44,8 @@ self.oninstall = (e) =>
             }),
         ),
       );
+      // Optional music downloads must not prevent a playable offline update.
+      await Promise.allSettled(music.map(path=>cache.add(new Request(new URL(path,self.registration.scope),{cache:"reload"}))));
       if (bootstrap) await self.skipWaiting();
     })(),
   );
@@ -66,8 +73,15 @@ self.onfetch = (e) => {
     return;
   e.respondWith(
     caches.open(VERSION).then(async (cache) => {
-      const file = await cache.match(e.request, { ignoreSearch: true });
+      let file = await cache.match(e.request, { ignoreSearch: true });
       const range = e.request.headers.get("range");
+      const relative=new URL(e.request.url).pathname.slice(new URL(self.registration.scope).pathname.length);
+      if(!file && music.includes(relative)){
+        try {
+          const resp=await fetch(new Request(new URL(relative,self.registration.scope)));
+          if(resp.ok){await cache.put(new URL(relative,self.registration.scope),resp.clone());file=resp;}
+        }catch{}
+      }
       if (file && range) {
         const parts = /^bytes=(\d+)-(\d*)$/.exec(range);
         if (parts) {

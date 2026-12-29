@@ -47,16 +47,16 @@
         </div>
         <div id="result" hidden>
           <strong id="fallen"></strong>
-          <p>Your party has fallen. Retreat to train, or load a previous save.</p>
+          <p>Your party has fallen. Load a saved game or accept a setback.</p>
         </div>
         <div class="commands">
           <button data-act="new">New Game</button>
-          <button data-act="recover" hidden>Retreat &amp; train</button>
+          <button data-act="recover" hidden>Accept Defeat</button>
           <button data-act="load">Load Game</button>
           <button data-act="title" hidden>Title Screen</button>
         </div>
       </div>
-      <small class="version">v3.1.0</small>
+      <small class="version">v3.2.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -143,12 +143,12 @@
             <small id="frontName"></small><b id="focusName">Focus</b>
             <div class="bar"><i id="focus"></i></div>
           </button>
-          <div id="foe" class="actor">
             <div id="health">
               <b id="monster"></b>
               <div class="bar"><i id="hp"></i></div>
               <small id="life"></small><small id="enemyTrait"></small>
             </div>
+          <div id="foe" class="actor">
             <img id="mob" src="art/m0.webp" alt="" draggable="false" />
           </div>
         </div>
@@ -183,7 +183,7 @@
       </div>
       <div id="content"></div>
     </dialog>
-    <audio id="theme" src="skyward.mp3" preload="none" loop></audio>
+    <audio id="theme" src="audio/title.mp3" preload="none" loop></audio>
     <script type="module" src="game.js"></script>
   </body>
 </html>

@@ -2734,3 +2734,68 @@ dialog::backdrop {
  .xpBadge {right:7px;bottom:2px;font-size:8px;}
  .commands [data-act="recover"] {font-size:15px;}
 }
+
+/* 3.2: shared scale, planted feet, responsive combat HUD. */
+#ground {
+  --enemy-scale: .43;
+  --enemy-aspect: 1.25;
+  --combat-unit: min(35cqh, 35vw, calc(48cqh / var(--enemy-scale)), calc(43vw / var(--enemy-scale) / var(--enemy-aspect)));
+  --battle-ground: 21%;
+}
+#ground #player, #ground #foe {
+  bottom: var(--battle-ground);
+  height: var(--combat-unit);
+}
+#ground #foe {
+  height: calc(var(--combat-unit) * var(--enemy-scale));
+}
+#ground #mob {
+  transform-origin: 50% 88%;
+  filter: hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1));
+  animation: beast-breathe 2.8s ease-in-out infinite;
+}
+#ground #foe[data-motion="slime"] #mob { animation: beast-jelly 1.8s ease-in-out infinite; }
+#ground #foe[data-motion="flight"] #mob,
+#ground #foe[data-motion="dragon"] #mob { animation: beast-float 2.6s ease-in-out infinite; }
+#ground #foe[data-motion="heavy"] #mob { animation: beast-heavy 3.7s ease-in-out infinite; }
+#ground #foe.warning #mob {
+  filter: hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1)) drop-shadow(0 0 7px #ff9a41) brightness(1.14);
+}
+@keyframes beast-breathe {50%{scale:1.027 .981}}
+@keyframes beast-jelly {50%{scale:1.07 .88;translate:0 2%}}
+@keyframes beast-float {50%{translate:0 -4%;scale:1.025 1.015}}
+@keyframes beast-heavy {50%{scale:1.008 1.025}}
+#ground > #health {
+  z-index: 3;
+  top: 32%;
+  bottom: auto;
+  left: 73%;
+  width: clamp(145px,19vw,276px);
+  padding: 4px 9px 5px;
+  border-radius: 12px;
+  background: linear-gradient(180deg,#0b163bd9,#0b163b68);
+  border: 1px solid #e8cc8d44;
+}
+#ground > #health #monster {
+  font-size: clamp(12px,1.7vw,21px);
+  line-height: 1.1;
+  white-space: normal;
+}
+#ground > #health #enemyTrait { display:block; }
+#ground > #health.warning { border-color:#ff9960; }
+#ground > #health.warning #enemyTrait { color:#ffd388; font-weight:800; }
+#burst.cooling { color:#c6d6ee; box-shadow:none; filter:saturate(.6); }
+#burst.cooling #charge { background:linear-gradient(90deg,#84a0b7,#b8d5ed); }
+@media (max-width:700px) and (orientation:portrait){
+  #ground { --combat-unit:min(32cqh,36vw,calc(46cqh / var(--enemy-scale)),calc(44vw / var(--enemy-scale) / var(--enemy-aspect)));--battle-ground:22%; }
+  #ground > #health {left:72%;top:36%;width:43vw;padding:4px 6px;}
+  #ground > #health #monster{font-size:clamp(11px,3.8vw,15px);}
+  #boostlabel {font-size:clamp(9px,2.7vw,13px)}
+}
+@media (max-height:560px) and (orientation:landscape){
+  #ground { --battle-ground:22%;--combat-unit:min(34cqh,27vw,calc(47cqh / var(--enemy-scale)),calc(43vw / var(--enemy-scale) / var(--enemy-aspect))); }
+  #ground > #health { top:30%;left:73%;width:22vw;padding:3px 5px; }
+  #ground > #health #monster {font-size:clamp(11px,2vw,17px)}
+}
+.calm #ground #foe #mob { animation:none; }
+@media (prefers-reduced-motion:reduce){#ground #mob {animation:none}}

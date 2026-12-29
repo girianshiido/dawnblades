@@ -32,10 +32,47 @@ function resize() {
   resetEffects();
 }
 new ResizeObserver(resize).observe(canvas);
+// The enemy uses its own planted-foot silhouette and motion, independent of
+// the hero attack sheet. Three key species also have four illustrated poses.
+let creature=null, enemyMotion=null, poseTimer=[], currentFrame=0;
+const animatedSpecies=new Set([0,1,5]);
+const ground=$("#ground");
+function changePose(frame) {
+  currentFrame=frame;
+  if (!creature || !animatedSpecies.has(creature.id)) return;
+  const source="art/pose"+creature.id+"-"+frame+".webp";
+  if(!mob.getAttribute("src")?.endsWith(source)) mob.src=source;
+}
+function clearEnemyMotion() {
+  poseTimer.forEach(clearTimeout);poseTimer=[];
+  enemyMotion?.cancel();enemyMotion=null;
+  changePose(0);
+}
+export function setMonster(next) {
+  clearEnemyMotion();
+  creature=next;
+  foe.dataset.motion=next.style;
+  foe.dataset.species=next.id;
+  foe.dataset.evolution=next.evolution;
+  ground.style.setProperty("--enemy-scale",next.height);
+  ground.style.setProperty("--enemy-aspect",1.25);
+  mob.style.setProperty("--hue",next.hue+"deg");
+  mob.style.setProperty("--saturation",next.evolution?1.18:1);
+  mob.alt=next.name;
+  mob.onload=()=>{
+    if(mob.naturalHeight) ground.style.setProperty("--enemy-aspect",Math.max(.5,mob.naturalWidth/mob.naturalHeight));
+  };
+  if(animatedSpecies.has(next.id)){
+    changePose(0);
+    for(let i=1;i<4;i++){const im=new Image();im.src="art/pose"+next.id+"-"+i+".webp";}
+  }else mob.src=next.art;
+  if(mob.complete&&mob.naturalHeight) mob.onload();
+}
 export function resetEffects() {
   particles = [];
   attack = null;
   player.style.visibility = "";
+  clearEnemyMotion();
   foe.getAnimations().forEach((a) => a.cancel());
   ctx.clearRect(0, 0, w, h);
 }
@@ -218,6 +255,7 @@ export function strikeFx(i, text, finisher, manual) {
     finisher ? color : "#ffef9a",
   );
   if (calm) return;
+  if(!enemyMotion) mob.animate([{opacity:1},{opacity:.66,offset:.23},{opacity:1}],{duration:160});
   enqueue({
     kind: "impact",
     x,
@@ -241,27 +279,44 @@ const enemyColors = [
   "#fed147",
 ];
 export function enemyCast(i, ms) {
-  if (calm) return;
-  const { x: sx, y: sy } = center(),
-    a = player.getBoundingClientRect();
-  const x = a.left + a.width * 0.6,
-    y = a.top + a.height * 0.46;
-  enqueue({
-    kind: "flight",
-    enemy: true,
-    i: 1,
-    x,
-    y,
-    sx,
-    sy,
-    t: performance.now(),
-    life: ms * 1.5,
-    color: enemyColors[i],
-    finisher: i >= 4,
-  });
+  if(calm || !creature) return;
+  clearEnemyMotion();
+  const { x:sx,y:sy,r }=center(), a=player.getBoundingClientRect();
+  const x=a.left+a.width*.55,y=a.top+a.height*.46;
+  const reach=Math.min(r.width*.7,Math.max(14,sx-x-r.width*.37));
+  const style=creature.style;
+  changePose(1);
+  const height=r.height;
+  const kfs=style==="slime" ? [
+    {transform:"none"},{transform:"scale(1.16,.72) translateY(3%)",offset:.42},
+    {transform:"translate("+(-reach)+"px,"+(-height*.18)+"px) scale(1.12,.88)",offset:.94},
+    {transform:"translateX("+(-reach)+"px) scale(1.14,.86)"}] :
+    style==="pounce" ? [
+      {transform:"none"},{transform:"translateX(7%) scale(1.025,.84) rotate(4deg)",offset:.44},
+      {transform:"translate("+(-reach)+"px,"+(-height*.25)+"px) rotate(-8deg)",offset:.94},
+      {transform:"translateX("+(-reach)+"px) rotate(-6deg)"}] :
+    style==="heavy" ? [
+      {transform:"none"},{transform:"translateX(4%) rotate(9deg) scale(1.027,1.05)",offset:.53},
+      {transform:"translateX("+(-reach*.55)+"px) rotate(-10deg) scale(1.03,.96)",offset:.96},
+      {transform:"translateX("+(-reach*.55)+"px) rotate(-7deg)"}] :
+    style==="dragon" ? [
+      {transform:"none"},{transform:"rotate(5deg) translate(5%,-3%) scale(1.025)",offset:.50},
+      {transform:"rotate(-5deg) translate(-9%,1%) scale(1.06,1.02)",offset:.93},
+      {transform:"rotate(-3deg) translateX(-8%)"}] :
+    [{transform:"none"},{transform:"translate(4%,-9%) rotate(5deg)",offset:.48},
+     {transform:"translate(-12%,-4%) rotate(-7deg)",offset:.94},{transform:"translate(-9%,-2%)"}];
+  enemyMotion=mob.animate(kfs,{duration:Math.max(50,ms),fill:"forwards",easing:"ease-in-out"});
+  poseTimer.push(setTimeout(()=>changePose(2),Math.max(0,ms*.68)));
+  if(style==="flight"||style==="dragon"){
+    poseTimer.push(setTimeout(()=>{
+      enqueue({kind:"flight",enemy:true,i:1,x,y,sx,sy,t:performance.now(),
+        life:Math.max(70,ms*.42),color:enemyColors[i],finisher:i>=4});
+    },ms*.57));
+  }
 }
 export function stopCast() {
-  particles = particles.filter((p) => !p.enemy);
+  particles=particles.filter(p=>!p.enemy);
+  clearEnemyMotion();
 }
 export function enemyHit(i, { amount, ko }) {
   const a = player.getBoundingClientRect(),
@@ -271,6 +326,12 @@ export function enemyHit(i, { amount, ko }) {
   const color = enemyColors[i];
   label(amount===0?"Practice": "−" + amount + " HP" + (ko ? " · KO" : ""), x, y, t, amount===0?"#95efe0":"#ffb0a4");
   if (calm) return;
+  poseTimer.forEach(clearTimeout);poseTimer=[];
+  const from=getComputedStyle(mob).transform;
+  enemyMotion?.cancel();
+  changePose(2);
+  enemyMotion=mob.animate([{transform:from},{transform:"none"}],{duration:320,easing:"ease-out"});
+  poseTimer.push(setTimeout(()=>changePose(3),75),setTimeout(()=>{clearEnemyMotion()},320));
   const push = i === 4 ? -0.15 : -0.08;
   player.animate(
     [
@@ -322,6 +383,7 @@ export function vanish(text, delay = 0, boss = false) {
   tex.width = size;
   tex.height = Math.max(1, Math.round((size * r.height) / r.width));
   const c = tex.getContext("2d", { willReadFrequently: true });
+  if(creature?.hue)c.filter="hue-rotate("+creature.hue+"deg) saturate(1.18)";
   c.drawImage(mob, 0, 0, size, tex.height);
   const data = c.getImageData(0, 0, size, tex.height).data;
   const life = boss ? 610 : 455;
@@ -537,51 +599,93 @@ function draw(t) {
   if (particles.length || attack) requestAnimationFrame(draw);
   else started = false;
 }
-export function configure(s, active) {
-  calm = s.calm;
-  if (calm || !active) resetEffects();
-  const music = $("#theme");
-  volume = active && !s.mute ? s.effects : 0;
-  music.volume = s.music * 0.59;
-  if (active && !s.mute && s.music) {
-    if (music.paused) music.play().catch(() => {});
-  } else music.pause();
-  if (active && volume) {
-    try {
-      ac ??= new AudioContext();
-      if (ac.state === "suspended") ac.resume();
-    } catch {}
+// Original generated recordings. Audio never enters combat calculations.
+const music=$("#theme"), tracks={title:"title",journey:"journey",battle:"battle",rebirth:"rebirth"};
+const cues=["sword","star","claw","parry","vanish","coin","surge","roar"];
+const buffers=new Map(), pendingAudio=new Map(), voices=new Set();
+let audioEnabled=false,musicLevel=0,wanted="title",current="title",trackTimer,fadeTimer;
+let lastCue=0;
+function playMusic(){
+  if(audioEnabled&&musicLevel>0&&music.paused)music.play().catch(()=>{});
+}
+function musicVol(v){music.volume=Math.max(0,Math.min(1,v));}
+function transition(track){
+  clearInterval(fadeTimer);
+  if(current===track){musicVol(musicLevel);playMusic();return;}
+  if(!audioEnabled||!musicLevel){
+    current=track;music.src="audio/"+tracks[track]+".mp3";musicVol(musicLevel);return;
+  }
+  const startLevel=music.volume;
+  let step=0;
+  fadeTimer=setInterval(()=>{
+    if(++step<6){musicVol(startLevel*(1-step/6));return;}
+    clearInterval(fadeTimer);current=track;music.src="audio/"+tracks[track]+".mp3";musicVol(0);
+    playMusic();let enter=0;
+    fadeTimer=setInterval(()=>{musicVol(musicLevel*Math.min(1,++enter/8));if(enter>=8)clearInterval(fadeTimer);},40);
+  },40);
+}
+export function setMusicScene(track){
+  if(!tracks[track]||wanted===track)return;
+  wanted=track;clearTimeout(trackTimer);
+  // Very short boss encounters should not cause musical stuttering.
+  trackTimer=setTimeout(()=>transition(wanted),track==="battle"?1600:track==="journey"?500:0);
+}
+function getBuffer(name){
+  if(buffers.has(name))return Promise.resolve(buffers.get(name));
+  if(!ac)return Promise.resolve(null);
+  if(!pendingAudio.has(name)){
+    const ctx=ac;
+    pendingAudio.set(name,fetch("audio/"+name+".mp3").then(r=>{
+      if(!r.ok)throw Error("Missing audio");return r.arrayBuffer();
+    }).then(b=>ctx.decodeAudioData(b)).then(b=>{buffers.set(name,b);return b;})
+      .catch(()=>null).finally(()=>pendingAudio.delete(name)));
+  }
+  return pendingAudio.get(name);
+}
+export function configure(s,active){
+  calm=s.calm;
+  if(calm||!active)resetEffects();
+  audioEnabled=active&&!s.mute;
+  musicLevel=audioEnabled?s.music*.80:0;
+  volume=audioEnabled?s.effects:0;
+  musicVol(musicLevel);
+  if(audioEnabled&&musicLevel)playMusic();
+  else music.pause();
+  if(!volume)for(const voice of voices){try{voice.stop();}catch{}}
+  if(active&&volume){
+    try{
+      ac??=new AudioContext();
+      if(ac.state==="suspended")ac.resume().catch(()=>{});
+      cues.forEach(getBuffer);
+    }catch{}
   }
 }
-export function play(type, n = 0) {
-  if (!ac || !volume) return;
-  const seq =
-    type === "enemy"
-      ? [155, 112]
-      : type === "hit"
-        ? [[320, 650, 475][n] + Math.random() * 35]
-        : type === "note"
-          ? [[440, 554, 659][n]]
-          : type === "buy"
-            ? [587, 880]
-            : [659, 880, 1109];
-  seq.forEach((f, i) => {
-    const t = ac.currentTime + i * 0.06,
-      o = ac.createOscillator(),
-      v = ac.createGain();
-    o.type = type === "hit" ? "triangle" : "sine";
-    o.frequency.setValueAtTime(f, t);
-    if (type === "hit")
-      o.frequency.exponentialRampToValueAtTime([90, 990, 210][n], t + 0.08);
-    v.gain.setValueAtTime(0.001, t);
-    v.gain.exponentialRampToValueAtTime(volume * 0.14, t + 0.006);
-    v.gain.exponentialRampToValueAtTime(
-      0.0001,
-      t + (type === "hit" ? 0.12 : 0.35),
-    );
-    o.connect(v);
-    v.connect(ac.destination);
-    o.start(t);
-    o.stop(t + 0.4);
-  });
+export function play(type,n=0){
+  if(!ac||!volume||ac.state!=="running")return;
+  const name=type==="hit"?(n===0?"sword":"star"):
+    type==="enemy"?(n===5?"roar":"claw"):
+    type==="parry"?"parry":type==="loot"?"vanish":
+    type==="overdrive"?"surge":"coin";
+  const now=ac.currentTime;
+  // A fast clicker can create hundreds of overlapping sounds. Bound the load
+  // and avoid a permanent wash of repeated sword swings.
+  if((type==="hit"||type==="note")&&now-lastCue<.075)return;
+  if(type==="hit"||type==="note")lastCue=now;
+  const buf=buffers.get(name);if(!buf){getBuffer(name);return;}
+  if(voices.size>=6){
+    if(type==="hit"||type==="note")return;
+    try{voices.values().next().value.stop();}catch{}
+  }
+  const source=ac.createBufferSource(), gain=ac.createGain();
+  source.buffer=buf;
+  source.playbackRate.value=(type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
+  gain.gain.value=volume*(type==="hit"?.36:type==="enemy"?.60:type==="note"?.26:.55);
+  // Mira uses the generated arcane impact with a rounded water-like timbre.
+  if(type==="hit"&&n===1){
+    const filter=ac.createBiquadFilter();filter.type="lowpass";filter.frequency.value=1850;
+    source.connect(filter);filter.connect(gain);
+  }else source.connect(gain);
+  gain.connect(ac.destination);voices.add(source);
+  source.onended=()=>{voices.delete(source);source.disconnect();gain.disconnect();};
+  source.start();
 }
