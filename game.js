@@ -256,6 +256,12 @@ function store(permanent) {
           icon(symbol) +
           "<div>" +
           title(name + ' <em id="rank' + i + '"></em>', desc) +
+          (permanent && i === 2 ?
+            '<div class="echo-readout"><p>Echo output <strong id="livingEchoOutput">+' +
+            rate(E.stats(s).ghost) + ' Light/s</strong></p><p><em id="livingEchoStrength">' +
+            E.echoStrength(s) + '%</em> base echo strength · ' +
+            (s.runs ? s.echo + ' taps / 10s carried over' : 'Starts after your first Rebirth') +
+            '</p></div>' : "") +
           "</div>" +
           gold(
             (permanent ? "gift:" : "buy:") + i,
@@ -379,15 +385,16 @@ function echoPanel() {
     ) +
     block(
       title(
-        "Echo of your best 10 seconds",
-        "After rebirth, your fastest ten seconds of taps automatically repeat at " +
-          (25 + 15 * s.gifts[2]) +
-          "% base power. Improve your record in any run to pass it on.",
+        "Living Echo",
+        "At Rebirth, the record from your best ten seconds of taps is carried into the next run as passive Light. Living Echo increases the base strength by 15 percentage points per rank.",
       ) +
         row(
-          '<p>Best burst · <em id="best"></em></p>',
-          '<p>Echo · <em id="ghost"></em></p>',
-        ),
+          '<p>Best burst · <em id="best"></em> / 10s</p>',
+          '<p>Carried record · <em id="echoRecord"></em> / 10s</p>',
+        ) +
+        '<div class="echo-readout"><p>Echo output <strong id="ghost"></strong></p>' +
+        '<p><em id="echoStrength"></em> base echo strength' +
+        (s.runs ? '' : ' · Starts after your first Rebirth') + '</p></div>',
     ) +
     "</div>"
   );
@@ -695,6 +702,10 @@ function paint() {
         fmt(c) +
         " Light";
     });
+  if (mode === "gifts") {
+    write("#livingEchoOutput", "+" + rate(st.ghost) + " Light/s");
+    write("#livingEchoStrength", E.echoStrength(s) + "%");
+  }
   for (const perm of [false, true]) {
     if (perm ? mode !== "gifts" : tab !== 1) continue;
     const parent = perm ? "#content " : "#panel ";
@@ -741,7 +752,9 @@ function paint() {
     write("#previewOutput",rate(st.ps));
     write("#previewStrike",rate(E.nextStrike(s,st).amount));
     write("#best", s.best + " taps");
-    write("#ghost", rate(st.ghost) + " /s");
+    write("#echoRecord", s.echo + " taps");
+    write("#ghost", "+" + rate(st.ghost) + " Light/s");
+    write("#echoStrength", E.echoStrength(s) + "%");
     $$(".choice").forEach((a, i) => {
       a.classList.toggle("active", i === s.combo);
       a.disabled = healthy() < 2;
@@ -988,7 +1001,7 @@ function help() {
       ) +
       title(
         "7 · Rebirth",
-        "Earn 85K Light and defeat three bosses for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers an automatic echo. Choose a Dawn path before the first boss in later runs. At two Rebirths, road memory accelerates earlier stages. Measured strikes recharge Focus and Overdrive at most once every 0.85s; perfect parries also supply charge. Reach stage 17 to unlock Forge automation.",
+        "Earn 85K Light and defeat three bosses for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate is stored at Rebirth and generates passive Light in later runs. Living Echo adds 15 percentage points to its base strength per rank. Choose a Dawn path before the first boss in later runs. At two Rebirths, road memory accelerates earlier stages. Measured strikes recharge Focus and Overdrive at most once every 0.85s; perfect parries also supply charge. Reach stage 17 to unlock Forge automation.",
       ) +
       gold("close", "Back to the sky"),
   );
@@ -1100,11 +1113,11 @@ function askRebirth() {
       "Keep your legacy",
       "Gain at least " +
         fmt(E.gain(s)) +
-        " crystals and an echo of " +
-        s.best +
-        " taps every ten seconds at " +
-        (25 + 15 * s.gifts[2]) +
-        "% base power. Your gifts, goals, refrain and records stay.",
+        " crystals. Carry over your record of " +
+        Math.max(s.best, s.echo) +
+        " taps per ten seconds as passive Light at " +
+        E.echoStrength(s) +
+        "% base echo strength. Your gifts, goals, refrain and records stay.",
     ) +
       title(
         "Start over",

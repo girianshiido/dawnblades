@@ -896,3 +896,19 @@ test("veteran migration aligns much older target indices without wiping permanen
  const s=E.fresh();Object.assign(s,{v:5,runs:29,tier:29,record:132,kills:100,runRecord:100,earned:125,shards:33,light:10e15});
  const r=E.restore(s);assert(r);assert.equal(r.runs,29);assert.equal(r.earned,125);assert.equal(r.shards,33);assert(E.target(r.tier)[1]<=25);assert(E.valid(r));
 });
+
+test("Living Echo shows the actual carried-record production and gains 15 percentage points per rank",()=>{
+  const s=E.fresh();
+  s.best=120;
+  s.gifts[2]=6;
+  assert.equal(E.echoStrength(s),115);
+  assert.equal(E.stats(s).ghost,0,"a new record does not become an echo before Rebirth");
+  s.echo=80;
+  for(let rank=0;rank<=6;rank++){
+    s.gifts[2]=rank;
+    const strength=25+15*rank,st=E.stats(s);
+    assert.equal(E.echoStrength(s),strength);
+    assert.ok(Math.abs(st.ghost-st.tap*8*strength/100)<1e-8);
+  }
+  assert.equal(E.stats(s).ps,E.stats(s).passive+E.stats(s).ghost);
+});

@@ -57,7 +57,7 @@
         </div>
         <p id="landscapeLoading" role="status" hidden>Loading battlefield…</p>
       </div>
-      <small class="version">v3.4.3</small>
+      <small class="version">v3.4.4</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -106,21 +106,20 @@
             ></button>
           </div>
         </header>
-        <button id="place" data-act="map">
-          <small id="stage"></small><b id="isle"></b><span id="trail"></span
-          ><small id="regionRule"></small>
-        </button>
-        <button id="quests" data-act="goals">
-          <span data-icon="scroll"></span><span>Goals</span>
-        </button>
-        <button
-          id="spirits"
-          data-act="spirits"
-          aria-label="Spirit bonds"
-          hidden
-        >
-          <img src="art/m0.webp" alt="" /><span>Spirits</span>
-        </button>
+        <div id="regionHud">
+          <button id="place" data-act="map">
+            <small id="stage"></small><b id="isle"></b><span id="trail"></span>
+            <small id="regionRule"></small>
+          </button>
+          <div id="regionActions">
+            <button id="quests" data-act="goals" aria-label="Sky goals" title="Sky goals">
+              <span data-icon="scroll"></span><span>Goals</span>
+            </button>
+            <button id="spirits" data-act="spirits" aria-label="Spirit bonds" title="Spirit bonds" hidden>
+              <img src="art/m0.webp" alt="" /><span>Spirits</span>
+            </button>
+          </div>
+        </div>
         <div id="appActions">
           <button id="install">
             <svg viewBox="0 0 24 24">

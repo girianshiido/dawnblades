@@ -56,7 +56,7 @@ export const gifts = [
   [
     "loop",
     "Living Echo",
-    "Replay another 15% of your best tapping speed.",
+    "After Rebirth, your best 10-second tap rate generates passive Light. Each rank adds 15 percentage points to the base echo strength.",
     2,
     2,
     6,
@@ -88,6 +88,8 @@ export const fmt = (n) => {
         ["", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No"][i];
 };
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
+// Base echo percentage, before terrain, bond and Dawn path multipliers.
+export const echoStrength = s => 25 + 15 * s.gifts[2];
 export const fresh = () => ({
   v: 6,
   xp: [0,0,0],
@@ -702,7 +704,7 @@ export function stats(s) {
         power(s, 0);
   const ghost =
     ((tap * bonus(s, 2) * s.echo) / 10) *
-    (0.25 + 0.15 * g[2]) *
+    (echoStrength(s) / 100) *
     (island(s) === 3 ? 1.25 : 1) *
     (s.doctrine === 4 ? 1.5 : 1);
   return {

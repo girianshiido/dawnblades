@@ -2902,14 +2902,23 @@ dialog::backdrop {
 #ground > #health .bar {height:8px;margin:0;padding:1px;align-self:center;}
 #ground > #health #life {font:700 clamp(10px,1.15cqw,14px)/1.05 Nunito;margin:0 auto;background:none;padding:0;}
 #ground > #health #enemyTrait {width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:center;font:700 clamp(9px,1cqw,12px)/1.12 Nunito;margin:0;}
-#scene #place { top:var(--hud-top);width:46%;max-width:360px;gap:2px; }
-#scene #place b {white-space:normal;line-height:1.1;text-align:left;}
-#scene #quests,#scene #spirits {
-  top:calc(var(--hud-top) + var(--hud-height) + 4px);bottom:auto;right:auto;
-  width:30px;height:30px;padding:3px;z-index:4;
+/* Let the region name and terrain rule determine the icon row's position.
+   Long or wrapped names must never put the buttons on top of the text. */
+#scene #regionHud {
+  position:absolute;top:var(--hud-top);left:var(--pad);width:46%;max-width:360px;
+  display:flex;flex-direction:column;align-items:flex-start;gap:7px;z-index:4;
+  pointer-events:none;
 }
-#scene #quests {left:var(--pad);}
-#scene #spirits {left:calc(var(--pad) + 35px);}
+#scene #place {
+  position:relative;inset:auto;width:100%;max-width:none;gap:2px;padding:0;
+  pointer-events:auto;text-align:left;
+}
+#scene #place b {white-space:normal;line-height:1.1;text-align:left;}
+#scene #regionActions {display:flex;align-items:center;gap:5px;pointer-events:none;}
+#scene #quests,#scene #spirits {
+  position:relative;inset:auto;flex:none;width:32px;height:32px;
+  padding:3px;pointer-events:auto;
+}
 #scene #quests span+span,#scene #spirits span {display:none;}
 #scene #spirits img {width:24px;}
 #ground > #focusHud {
@@ -2925,8 +2934,8 @@ dialog::backdrop {
 @media (max-aspect-ratio:13/10) {
   #ground > #health {width:46%;padding:3px 6px;}
   #ground > #health #monster {font-size:clamp(11px,3.8vw,15px);}
-  #ground > #focusHud {left:36%;width:28%;}
-  #scene #place {max-width:47%;width:47%;padding:0;}
+  #ground > #focusHud {left:40%;width:27%;}
+  #scene #regionHud {max-width:47%;width:47%;}
   #scene #place b {font-size:clamp(12px,3.8vw,16px);}
 }
 @media (max-height:560px) and (orientation:landscape) {
@@ -2935,8 +2944,9 @@ dialog::backdrop {
   #ground > #health .bar {height:6px;}
   #ground > #health #life {font-size:10px;}
   #ground > #health #enemyTrait {font-size:9px;}
+  #scene #regionHud {gap:4px;}
+  #scene #regionActions {gap:4px;}
   #scene #quests,#scene #spirits {width:25px;height:25px;}
-  #scene #spirits {left:calc(var(--pad) + 29px);}
   #scene #spirits img {width:19px;}
   #ground > #focusHud {left:23%;width:20%;}
   #scene #tip {bottom:calc(5% + 33px);}
@@ -2954,3 +2964,15 @@ html,body,#scene {touch-action:pan-x pan-y;overscroll-behavior:none;}
 #ground #foe {left:71%;}
 #party #player.ko #hero {transform:none;}
 #ground #party .party-actor.ko {width:calc(var(--combat-unit)*1.02);}
+
+/* Crystal shop and Echoes share the same live production readout. */
+.echo-readout {
+  margin-top:7px;padding-top:7px;border-top:1px solid #728cb14d;
+}
+.echo-readout p:first-child {
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px;justify-content:space-between;
+}
+.echo-readout strong {
+  color:var(--gold);font-size:clamp(14px,1.4vw,18px);font-variant-numeric:tabular-nums;
+}
+.echo-readout p+p {margin-top:3px;font-size:12px;}
