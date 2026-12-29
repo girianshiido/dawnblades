@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {species} from "./bestiary.js";
-import {camera,atlasInfo,motion,skyMetrics} from "./battle-art.js";
+import {camera,atlasInfo,motion,skyMetrics,poseRegistration} from "./battle-art.js";
 
 test("all thirty species have four illustrated states and individually tuned trajectories",()=>{
  assert.equal(atlasInfo.length,species.length);
@@ -37,4 +37,21 @@ test("camera scale never changes with a foe, a region, or a new pose at the same
 });
 test("terrestrial beasts have no idle upwards drift",()=>{
  for(const profile of motion)if(!profile.air)assert.equal(profile.dy,0);
+});
+
+test("Wyvern and Treant poses preserve their normal size and planted rear support",()=>{
+  // Opaque sprite heights measured from the existing 413x284 cells (alpha >128).
+  const heights={25:[275,207,209,207],26:[276,239,234,231]};
+  for(const [id,frames] of Object.entries(heights)){
+    const neutral=poseRegistration(id,0);
+    assert.equal(neutral.scale,1);
+    for(let i=0;i<4;i++){
+      const {scale,anchor,shift}=poseRegistration(id,i);
+      const corrected=frames[i]*scale;
+      assert.ok(corrected>=frames[0]*.91&&corrected<=frames[0]*1.01,`inconsistent silhouette for ${id}, pose ${i}`);
+      assert.ok(Math.abs(anchor+shift-neutral.anchor)<1e-9);
+    }
+  }
+  for(let id=0;id<30;id++)if(id!==25&&id!==26)for(let f=0;f<4;f++)
+    assert.deepEqual(poseRegistration(id,f),{scale:1,anchor:.5,shift:0});
 });

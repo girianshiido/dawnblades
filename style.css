@@ -2859,12 +2859,17 @@ dialog::backdrop {
 #ground #foe[data-airborne="true"]::before {height:4%;opacity:.55;}
 #ground #mob {
   position:relative;display:block;width:100%;height:100%;
-  overflow:hidden;
+  overflow:visible;
   transform-origin:50% 100%;backface-visibility:hidden;translate:none;
   filter:hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1));
   animation:none;
 }
-#ground #mob > .monster-atlas {
+#ground #mob > .monster-frame {
+  position:absolute;inset:0;overflow:hidden;pointer-events:none;
+  transform-origin:var(--pose-anchor,50%) 99%;
+  transform:translateX(var(--pose-shift,0%)) scale(var(--pose-scale,1));
+}
+#ground #mob > .monster-frame > .monster-atlas {
   position:absolute;display:block;width:200%;height:200%;max-width:none;max-height:none;
   left:var(--atlas-x,0%);top:var(--atlas-y,0%);filter:none;pointer-events:none;
 }

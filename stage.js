@@ -1,4 +1,4 @@
-import {atlasInfo,motion,camera} from "./battle-art.js";
+import {atlasInfo,motion,camera,poseRegistration} from "./battle-art.js";
 import {realms} from "./bestiary.js";
 import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
@@ -7,7 +7,8 @@ const canvas = $("#effects"),
   ctx = canvas.getContext("2d"),
   actors = [...document.querySelectorAll(".party-actor")],
   foe = $("#foe"),
-  mob = $("#mob");
+  mob = $("#mob"),
+  monsterFrame = $("#mob .monster-frame");
 const colors = ["#ff983d", "#42edff", "#b68aff", "#ffdf58"];
 let w,
   h,
@@ -161,6 +162,10 @@ function changePose(frame) {
   mob.dataset.pose=frame;
   mob.style.setProperty("--atlas-x",frame%2?"-100%":"0%");
   mob.style.setProperty("--atlas-y",frame>=2?"-100%":"0%");
+  const {scale,anchor,shift}=poseRegistration(creature?.id??0,frame);
+  mob.style.setProperty("--pose-scale",scale);
+  mob.style.setProperty("--pose-anchor",anchor*100+"%");
+  mob.style.setProperty("--pose-shift",shift*100+"%");
 }
 function clearRecoil(){
   clearTimeout(recoilTimer);recoilMotion?.cancel();recoilMotion=null;
@@ -192,7 +197,7 @@ function displayMonster(next,img,delay) {
   mob.setAttribute("aria-label",next.name);
   if(activeAtlas!==img){
     img.className="monster-atlas";img.dataset.atlas=next.id;
-    mob.replaceChildren(img);activeAtlas=img;
+    monsterFrame.replaceChildren(img);activeAtlas=img;
   }
   foe.classList.remove("loading");
   changePose(0);
@@ -481,13 +486,14 @@ function star(radius) {
 // Capture the outgoing spirit before its element is reused. Each column has
 // a different dissolve boundary. Only opaque portions of the art emit shards.
 export function vanish(text, delay = 0, boss = false) {
-  const { x, y, r } = center(),
-    t = performance.now() + delay;
-  label(text, x - r.width * 0.33, y - r.height * 0.27, t + 65, "#ffec92", true);
+  const origin = center(), t = performance.now() + delay;
+  label(text, origin.x - origin.r.width * 0.33, origin.y - origin.r.height * 0.27, t + 65, "#ffec92", true);
   if (calm || !creature || !monsterReady()) return;
   const atlas=activeAtlas;
   if(!atlas?.complete||!atlas.naturalWidth)return;
   changePose(3);
+  // Capture the same enlarged, foot-anchored cell that the player sees.
+  const r=relativeRect(monsterFrame),x=r.left+r.width/2,y=r.top+r.height/2;
   const tex = document.createElement("canvas"),
     size = Math.max(1, Math.min(480, Math.round(r.width * dpr)));
   tex.width = size;

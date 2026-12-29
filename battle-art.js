@@ -1,6 +1,23 @@
 import {species} from "./bestiary.js";
 // Fixed-camera art metrics. Written from the normalized animation atlases.
 export const atlasInfo = [[502,284],[449,284],[449,284],[447,284],[405,284],[398,284],[454,284],[508,284],[508,284],[441,284],[508,284],[413,284],[469,284],[413,284],[382,284],[441,284],[508,284],[446,284],[413,284],[508,284],[400,284],[476,284],[413,284],[370,284],[508,284],[413,284],[413,284],[413,284],[413,284],[413,284]];
+// Pose-specific image registration: uniform scale and a horizontal anatomical
+// anchor (fraction of the frame width). The y anchor stays on the planted feet.
+// The lunges retain a longer silhouette; do not normalize the bounding box,
+// since wings and outstretched limbs legitimately change its dimensions.
+const registrations=Object.freeze({
+  // Lunar Wyvern: neutral, anticipation, extended attack, recoil.
+  25:Object.freeze([[1,.59],[1.30,.59],[1.22,.72],[1.27,.58]]),
+  // Ancient Treant: keep the trunk and rear support aligned on all four poses.
+  26:Object.freeze([[1,.68],[1.15,.68],[1.13,.79],[1.18,.68]]),
+});
+export function poseRegistration(id,frame){
+  const poses=registrations[id];
+  if(!poses)return {scale:1,anchor:.5,shift:0};
+  const [scale,anchor]=poses[frame]??poses[0];
+  return {scale,anchor,shift:poses[0][1]-anchor};
+}
+
 export const skyMetrics = [
  [1942,809,.835],[1254,414,.855],[1254,414,.855],[1254,414,.835],
  [883,439,.840],[883,439,.840],[883,440,.840],[883,440,.840],
