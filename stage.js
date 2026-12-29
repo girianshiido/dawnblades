@@ -1,5 +1,6 @@
 import {atlasInfo,motion,camera} from "./battle-art.js";
 import {realms} from "./bestiary.js";
+import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
 const $ = (q) => document.querySelector(q);
 const canvas = $("#effects"),
@@ -29,15 +30,17 @@ const scene = $("#scene"), ground=$("#ground"), sky=$("#sky");
 const partyNames=["Kael","Mira","Syl"];
 let backdrop=0, unit=0, partySignature="", recruited=[0], partyLeader=0;
 let creature=null, enemyMotion=null, recoilMotion=null, poseTimer=[], recoilTimer, currentFrame=0;
-const atlasCache=new Map();
+// Two six-species rosters (usually fewer after deduplication) fit in this
+// bounded LRU. The active image also remains attached to the battlefield.
+const atlases=makeLandscapeLoader({source:id=>"art/anim"+id+".webp",maxEntries:12});
+const atlasPrefetch=makeAtlasPrefetch(atlases.preload);
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
-function loadAtlas(id) {
-  if(!atlasCache.has(id)){
-    const im=new Image();im.src="art/anim"+id+".webp";
-    atlasCache.set(id,im);
-  }
-  return atlasCache.get(id);
+let activeAtlas=null, targetCreature=null, pendingAtlas=null, atlasGeneration=0, retryAt=0, targetArrival=null;
+export function preloadMonsters(region,id){atlasPrefetch.warm(region,id);}
+export async function prepareMonster(next) {
+  try {await atlases.ready(next.id);return true;}catch{return false;}
 }
+export const monsterReady=()=>targetCreature===creature;
 function relativeRect(el){
   const r=el.getBoundingClientRect(), c=canvas.getBoundingClientRect();
   return {x:r.left-c.left,y:r.top-c.top,left:r.left-c.left,top:r.top-c.top,
@@ -156,7 +159,8 @@ new ResizeObserver(resize).observe(canvas);
 function changePose(frame) {
   currentFrame=frame;
   mob.dataset.pose=frame;
-  mob.style.backgroundPosition=(frame%2?"100%":"0%")+" "+(frame>=2?"100%":"0%");
+  mob.style.setProperty("--atlas-x",frame%2?"-100%":"0%");
+  mob.style.setProperty("--atlas-y",frame>=2?"-100%":"0%");
 }
 function clearRecoil(){
   clearTimeout(recoilTimer);recoilMotion?.cancel();recoilMotion=null;
@@ -166,7 +170,7 @@ function clearEnemyMotion() {
   enemyMotion?.cancel();enemyMotion=null;
   clearRecoil();changePose(0);
 }
-export function setMonster(next) {
+function displayMonster(next,img,delay) {
   clearEnemyMotion();
   creature=next;
   const style=motion[next.id], [aw,ah]=atlasInfo[next.id];
@@ -186,14 +190,42 @@ export function setMonster(next) {
   mob.style.setProperty("--idle-sx",style.sx);
   mob.style.setProperty("--idle-sy",style.sy);
   mob.setAttribute("aria-label",next.name);
-  loadAtlas(next.id);
-  mob.style.backgroundImage='url("art/anim'+next.id+'.webp")';
+  if(activeAtlas!==img){
+    img.className="monster-atlas";img.dataset.atlas=next.id;
+    mob.replaceChildren(img);activeAtlas=img;
+  }
+  foe.classList.remove("loading");
   changePose(0);
+  if(delay!==null)enter(delay);
+}
+function requestAtlas() {
+  const next=targetCreature,token=atlasGeneration;
+  const img=activeAtlas&&creature?.id===next.id?activeAtlas:atlases.peek(next.id);
+  if(img){displayMonster(next,img,targetArrival);return;}
+  foe.classList.add("loading");
+  foe.getAnimations().forEach(a=>a.cancel());
+  clearEnemyMotion();
+  pendingAtlas=atlases.ready(next.id).then(img=>{
+    if(token===atlasGeneration)displayMonster(next,img,targetArrival);
+  }).catch(()=>{if(token===atlasGeneration)retryAt=Date.now()+1800;})
+    .finally(()=>{if(token===atlasGeneration)pendingAtlas=null;});
+}
+export function setMonster(next,delay=null) {
+  if(targetCreature===next&&pendingAtlas){targetArrival=delay;return;}
+  targetCreature=next;targetArrival=delay;atlasGeneration++;retryAt=0;pendingAtlas=null;
+  requestAtlas();
+}
+export function retryMonster() {
+  if(!monsterReady()&&!pendingAtlas&&Date.now()>=retryAt)requestAtlas();
 }
 function endAttack(i){
   attacks[i]=null;
   actors[i].classList.remove("acting");
   actors[i].querySelector("img").style.visibility="";
+}
+export function cancelMonsterRequest() {
+  atlasGeneration++;pendingAtlas=null;targetCreature=creature;targetArrival=null;
+  foe.classList.remove("loading");
 }
 export function resetEffects() {
   particles = [];
@@ -452,9 +484,9 @@ export function vanish(text, delay = 0, boss = false) {
   const { x, y, r } = center(),
     t = performance.now() + delay;
   label(text, x - r.width * 0.33, y - r.height * 0.27, t + 65, "#ffec92", true);
-  if (calm || !creature) return;
-  const atlas=loadAtlas(creature.id);
-  if(!atlas.complete||!atlas.naturalWidth)return;
+  if (calm || !creature || !monsterReady()) return;
+  const atlas=activeAtlas;
+  if(!atlas?.complete||!atlas.naturalWidth)return;
   changePose(3);
   const tex = document.createElement("canvas"),
     size = Math.max(1, Math.min(480, Math.round(r.width * dpr)));

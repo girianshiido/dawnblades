@@ -8,11 +8,15 @@ import {
   stopCast,
   strikeFx,
   vanish,
-  enter,
   resetEffects,
   play,
   configure,
   setMonster,
+  prepareMonster,
+  preloadMonsters,
+  monsterReady,
+  retryMonster,
+  cancelMonsterRequest,
   setParty,
   setBackdrop,
   preloadBackdrop,
@@ -479,11 +483,11 @@ function scene() {
         (i < s.kills % 6 ? "done" : i === s.kills % 6 ? "here" : "") +
         '"></i>',
     ).join("");
-    setMonster(creature);
+    setMonster(creature,arrival);
+    preloadMonsters(n,creature.id);
     $("#foe").classList.toggle("boss", k === 5);
     $("#foe").classList.toggle("titan", k === 4);
     setMusicScene(mode === "rebirth" ? "rebirth" : k === 5 ? "battle" : "journey");
-    if (arrival !== null) enter(arrival);
     arrival = null;
     old = s.kills;
   }
@@ -504,7 +508,7 @@ function scene() {
   $("#enemyTrait").title=E.enemyTrait(s);
   write(
     "#enemyTrait",
-    warning ? (E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
+    !monsterReady() ? "Loading encounter…" : warning ? (E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
   );
   write(
     "#frontName",
@@ -515,7 +519,7 @@ function scene() {
     swap = healthy() > 1;
   write("#verb", down ? "Rally" : "Strike");
   const guard = $("#guard");
-  guard.disabled = down || s.guardCD > 0.00001;
+  guard.disabled = !monsterReady() || down || s.guardCD > 0.00001;
   guard.classList.toggle("ready", warning && !guard.disabled);
   guard.classList.toggle(
     "perfect",
@@ -531,6 +535,7 @@ function scene() {
   );
   $("#guardClock").style.width =
     100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
+  $("#strike").disabled = !monsterReady();
   $("#strike").classList.toggle("rally", down);
   $("#focusHud").disabled = !swap;
   $("#focusHud").title = swap
@@ -989,12 +994,12 @@ function help() {
   );
 }
 function guardHit() {
-  if (entering || !playing || dialog.open) return;
+  if (entering || !playing || dialog.open || !monsterReady()) return;
   if (waitingForCounter) {
     waitingForCounter = false;
     last = Date.now();
   } else update();
-  if (!playing) return;
+  if (!playing || !monsterReady()) return;
   const result = E.guard(s);
   if (!result) return;
   if (result.kind === "perfect") {
@@ -1010,7 +1015,7 @@ function guardHit() {
   save();
 }
 function hit() {
-  if (entering || !playing || dialog.open) return;
+  if (entering || !playing || dialog.open || !monsterReady()) return;
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   if (waitingForCounter) {
@@ -1018,7 +1023,7 @@ function hit() {
     last = Date.now();
     $("#tip").classList.remove("on");
   } else update();
-  if (!playing) return;
+  if (!playing || !monsterReady()) return;
   if (E.down(s)) {
     E.rally(s);
     play("note", 1);
@@ -1068,6 +1073,7 @@ function impact(hit) {
 function resetCombat() {
   autoCasting = false;
   enemyCasting = false;
+  cancelMonsterRequest();
   resetEffects();
   arrival = null;
   old = -1;
@@ -1208,22 +1214,26 @@ async function begin(state) {
   if (!state) return loadMenu();
   if (E.defeated(state)) { close(); s=state; return gameOver(); }
   // Keep the title (or old expedition on import) visible until the chosen
-  // landscape has decoded. No combat or earnings during the initial load.
+  // landscape and first enemy have decoded. No combat or earnings during the initial load.
   entering=true;
   const home=$("#opening"), loading=$("#landscapeLoading");
   close();
   home.setAttribute("aria-busy","true");
   loading.hidden=false;
   $$("#opening .commands button").forEach(b=>b.disabled=true);
-  if(playing)notice("Loading landscape…");
-  const ready=await setBackdrop(E.region(state).sky);
+  if(playing)notice("Loading battlefield…");
+  const first=E.monster(state);
+  const battlefield=Promise.all([setBackdrop(E.region(state).sky),prepareMonster(first)]);
+  preloadMonsters(E.regionIndex(state),first.id);
+  const [ready,spriteReady]=await battlefield;
   entering=false;
   home.removeAttribute("aria-busy");
   loading.hidden=true;
   $$("#opening .commands button").forEach(b=>b.disabled=false);
-  if(!ready&&!hasBackdrop()) {
+  if(!spriteReady||(!ready&&!hasBackdrop())) {
     last=Date.now();
-    notice("Landscape unavailable · Try loading the game again.");
+    if(playing)setBackdrop(E.region(s).sky);
+    notice("Battlefield unavailable · Try loading the game again.");
     return false;
   }
   // Load the exact encounter; no artificial last-blow freeze.
@@ -1785,8 +1795,15 @@ function update() {
     return;
   }
   const now=Date.now();
+  if(!monsterReady()){
+    E.elapseKO(s,Math.max(0,(now-last)/1000));
+    last=now;retryMonster();
+    if(now-lastPaint>=90){paint();lastPaint=now;}
+    if(now-lastSave>3000)save();
+    return;
+  }
   advance(now);
-  if(!playing)return;
+  if(!playing||!monsterReady())return;
   const until = E.untilAttack(s),
     enemy = E.threat(s);
   if (!autoCasting && until <= 0.28 && until <= enemy) {
@@ -1840,5 +1857,6 @@ document.addEventListener("visibilitychange",()=>{
 syncSound();
 menu();
 preloadBackdrop(E.region(s).sky);
+preloadMonsters(E.regionIndex(s),E.monster(s).id);
 setupPWA({ show, notice, save });
 setInterval(update, 1000 / 30);
