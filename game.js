@@ -56,6 +56,8 @@ let s = E.fresh(),
   taps = [],
   last = Date.now(),
   lastSave = last,
+  lastAction = last,
+  idleFrom = { run: 0, kills: 0 },
   lastPaint = 0,
   autoCasting = false,
   enemyCasting = false,
@@ -254,7 +256,30 @@ function store(permanent) {
 }
 function forgePanel() {
   return (
-    '<div class="wrap"><details class="block scaleBox" ' +
+    '<div class="wrap">' +
+    (E.automationUnlocked(s)
+      ? block(
+          row(
+            title(
+              "Forge automation",
+              "Invest up to 25% of current Light per second; leave funds for heroes.",
+            ),
+            button("forgeAuto", s.forgeAuto ? "On" : "Off"),
+          ) +
+            '<div class="forgeChoices">' +
+            E.priorities
+              .map(([name], i) =>
+                button(
+                  "priority:" + i,
+                  name,
+                  s.forgeOrder === i ? "chip active" : "chip",
+                ),
+              )
+              .join("") +
+            "</div>",
+        )
+      : "") +
+    '<details class="block scaleBox" ' +
     (E.available(s) ? "open" : "") +
     '><summary>Drake scales · <em id="scales"></em></summary>' +
     row(
@@ -304,7 +329,14 @@ function echoPanel() {
                 '</span><img alt="" src="art/face' +
                 h +
                 '.webp">' +
-                heroes[h][0],
+                heroes[h][0] +
+                '<small class="noteRole">' +
+                (i === 0
+                  ? ["Focus", "Mend", "Charge"][h]
+                  : i === 1
+                    ? ["Ward", "Rest", "Mark"][h]
+                    : "Finisher") +
+                "</small>",
               "choice c" + h,
             ),
           )
@@ -313,6 +345,14 @@ function echoPanel() {
         tech +
         "</em>" +
         desc +
+        "</p><p class='pass'>First note · " +
+        ["+3 Focus", "Heal leader by 0.6% HP", "+3 Overdrive"][s.chain[0]] +
+        "<br>Second note · " +
+        [
+          "Halve next incoming blow",
+          "Heal reserves by 5% HP",
+          "Next finisher deals and earns 35% more",
+        ][s.chain[1]] +
         "</p>",
     ) +
     block(
@@ -361,13 +401,27 @@ function prestigePanel() {
     ) +
     block(
       title(
-        "Next run · " +
-          fmt(nextLight) +
-          " Light and " +
-          nextDragons +
-          " dragons",
-        "Each lifetime crystal increases production, even once spent. Keep your gifts, goals, records and refrain. Kael starts at level 1. Forge upgrades and Drake scales reset. Saved notes return as you rehire heroes.",
-      ),
+        "Dawn path · " + E.doctrines[s.doctrine][0],
+        E.doctrines[s.doctrine][1],
+      ) +
+        button(
+          "doctrines",
+          s.runs ? "Choose path" : "Paths unlock after Rebirth",
+        ) +
+        (s.runs >= 6
+          ? data(
+              "Road memory",
+              "×" + rate(E.familiarRoad(s)) + " damage in familiar stages",
+            )
+          : "") +
+        title(
+          "Next run · " +
+            fmt(nextLight) +
+            " Light and " +
+            nextDragons +
+            " dragons",
+          "Each lifetime crystal increases production, even once spent. Keep your gifts, goals, records, path and refrain. Head Start gives starting levels. Forge upgrades and Drake scales reset. Saved notes return as you rehire heroes.",
+        ),
     ) +
     "</div>"
   );
@@ -397,6 +451,8 @@ function scene() {
       "Stage " + progress() + "  ·  " + ((s.kills % 6) + 1) + " / 6",
     );
     write("#isle", E.islands[n] + "  ›");
+    write("#regionRule", E.regions[n][0]);
+    $("#regionRule").title = E.regions[n][1];
     $("#trail").innerHTML = Array.from(
       { length: 6 },
       (_, i) =>
@@ -428,21 +484,57 @@ function scene() {
   $("#foe").classList.toggle("warning", warning);
   write(
     "#monster",
-    waitingForCounter
-      ? "Tap Counter"
+    s.camp
+      ? "Camp · Safe"
       : warning
-        ? "Counter! " + E.threat(s).toFixed(1) + "s"
+        ? E.threat(s) <= 0.42
+          ? "Parry now!"
+          : "Incoming " + E.threat(s).toFixed(1) + "s"
         : E.spirits[E.spirit(s)],
+  );
+  write(
+    "#enemyTrait",
+    [
+      "Steady",
+      "Quick strike",
+      "Focus drain",
+      "Armour · Finishers pierce",
+      "Heavy blow",
+      s.progress >= E.hp(s) / 2 ? "Enraged" : "Dragon",
+    ][E.spirit(s)],
+  );
+  write(
+    "#frontName",
+    heroes[s.leader][0] + " · Leader" + (s.ward ? " · Ward" : ""),
   );
   write("#life", rate(Math.max(0.01, life)) + " HP");
   const down = E.down(s),
     swap = healthy() > 1;
-  write("#verb", down ? "Rally" : warning ? "Counter" : "Strike");
+  write("#verb", s.camp ? "Resume" : down ? "Rally" : "Strike");
+  const guard = $("#guard");
+  guard.disabled = s.camp || down || s.guardCD > 0.00001;
+  guard.classList.toggle("ready", warning && !guard.disabled);
+  guard.classList.toggle(
+    "perfect",
+    warning && E.threat(s) <= 0.42 && !guard.disabled,
+  );
+  write(
+    "#guardLabel",
+    s.guardCD > 0.00001
+      ? s.guardCD.toFixed(1) + "s"
+      : warning && E.threat(s) <= 0.42
+        ? "Parry!"
+        : "Guard",
+  );
+  $("#guardClock").style.width =
+    100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
   $("#player").classList.toggle("ko", down);
   $("#strike").classList.toggle("rally", down);
   $("#focusHud").disabled = !swap;
   $("#focusHud").title = swap
-    ? "Switch leader · Reserves recover 2% HP per second"
+    ? "Switch leader · Reserves recover " +
+      rate(E.reserveRate(s) * 100) +
+      "% HP per second"
     : "";
   $("#focusHud").classList.toggle(
     "danger",
@@ -463,7 +555,7 @@ function scene() {
       Math.floor(s.focus * 100) +
       "%." +
       (swap ? " Switch leader." : "");
-  $("#strike").classList.toggle("counter", warning);
+  $("#strike").classList.toggle("camp", s.camp);
 
   $("#focus").style.width = s.focus * 100 + "%";
   $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
@@ -475,9 +567,13 @@ function paint() {
   scene();
   write("#light", fmt(s.light));
   write("#gems", fmt(s.shards));
-  write("#income", "+" + rate(st.ps) + " / sec");
+  write("#income", s.camp ? "At camp · Paused" : "+" + rate(st.ps) + " / sec");
+  write(
+    "#nextHero",
+    s.camp ? "Battle paused" : "Next · " + heroes[s.chain[s.combo]][0],
+  );
   const next = E.nextStrike(s, st),
-    amount = "+" + rate(next.amount);
+    amount = "+" + rate(next.amount * (next.finisher && s.mark ? 1.35 : 1));
   const roster =
     s.levels.map((_, i) => E.standing(s, i)).join() + s.chain.join();
   if (tab === 2 && roster !== lastRoster) $("#panel").innerHTML = echoPanel();
@@ -498,13 +594,17 @@ function paint() {
     " · " +
     (s.combo + 1) +
     "/3";
-  if (E.down(s)) {
+  if (s.camp) {
+    strike.title = "Return to battle with current HP";
+    write("#tapgain", "");
+  } else if (E.down(s)) {
     strike.title = "Wake " + heroes[E.firstBack(s)][0] + " five seconds sooner";
     write("#tapgain", "−5s");
   } else if ($("#tapgain").textContent !== amount)
     $("#tapgain").innerHTML = amount + coin;
   $("#charge").style.width =
-    (s.boost ? (100 * s.boost) / (12 + 3 * s.gifts[4]) : s.charge) + "%";
+    (s.boost ? (100 * s.boost) / E.boostDuration(s) : s.charge) + "%";
+  $("#burst").disabled = s.camp || E.down(s);
   $("#burst").classList.toggle("lit", s.boost > 0 || s.charge >= 100);
   write(
     "#boostlabel",
@@ -573,8 +673,10 @@ function paint() {
               ? "Hire ×" + n
               : "Hire",
       );
+      if (s.rest[i]) write("#num" + i, "Recovering");
       write("#cost" + i, n ? fmt(c) : "");
       const btn = $("#num" + i).parentElement;
+      btn.disabled = !!s.rest[i] || !n;
       btn.classList.toggle("dim", c > s.light || !n);
       btn.classList.toggle("long", btn.textContent.length >= 8);
       btn.ariaLabel =
@@ -592,7 +694,13 @@ function paint() {
         a = $(parent + "#price" + i);
       if (!a) return;
       write(parent + "#rank" + i, "· " + (perm ? s.gifts : s.items)[i]);
-      a.textContent = c === Infinity ? "MAX" : fmt(c);
+      const locked = !perm && !E.forgeUnlocked(s, i);
+      a.textContent = locked
+        ? "Stage " + (E.forgeGate(i) / 6 + 1)
+        : c === Infinity
+          ? "MAX"
+          : fmt(c);
+      a.parentElement.disabled = !Number.isFinite(c);
       a.parentElement.classList.toggle("dim", c > (perm ? s.shards : s.light));
     });
   }
@@ -657,16 +765,33 @@ function show(id, name, html) {
   mode = id;
   write("#dialogHead h2", name);
   $("#content").innerHTML = html;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    if (playing) {
+      for (const { hit } of pending.splice(0)) E.land(s, hit);
+      resetCombat();
+      save();
+    }
+    dialog.showModal();
+  }
   dialog.scrollTop = 0;
   if (playing) paint();
 }
 function close() {
   mode = "";
-  dialog.close();
+  if (dialog.open) {
+    dialog.close();
+    last = lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+    if (playing) save();
+  }
 }
 dialog.onclose = () => {
-  if (!dialog.open) mode = "";
+  if (!dialog.open) {
+    mode = "";
+    last = lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+    if (playing) save();
+  }
 };
 dialog.onclick = (e) => {
   if (e.target === dialog) {
@@ -689,6 +814,9 @@ function giftsPanel() {
       gem + " " + fmt(s.shards) + " available · ×" + rate(E.aura(s)) + " power",
       "Permanent gifts. Spending crystals keeps your lifetime boost intact.",
     ) +
+      (s.runs
+        ? button("doctrines", "Dawn path · " + E.doctrines[s.doctrine][0])
+        : "") +
       (s.gifts[5]
         ? button(
             "auto",
@@ -703,7 +831,7 @@ function spirits() {
   show(
     "spirits",
     "Spirit bonds",
-    "<p>Choose one companion. Each encounter strengthens its bond at 1, 3, 7, 15, 31… clears. Bonds survive rebirth. Switch freely.</p>" +
+    "<p>Each encounter strengthens its bond at 1, 3, 7, 15, 31… clears. Bonds survive rebirth. Aether Drake earns its rebirth bonus in proportion to damage dealt while bonded. That progress is banked when a dragon falls.</p>" +
       E.spirits
         .map(
           (name, i) =>
@@ -786,7 +914,7 @@ function settings() {
       (saved
         ? "Saved automatically on this device."
         : "Storage unavailable. Export your save before leaving.") +
-      " Earn up to eight hours of offline Light. Game Over stops offline progress.</p>",
+      " Combat and production pause in menus. Offline and unattended expeditions stop safely at camp before a fatal party wipe.</p>",
   );
 }
 function statsPanel() {
@@ -802,6 +930,10 @@ function statsPanel() {
       data("All-time Light", fmt(s.total)) +
       data("All-time taps", fmt(s.taps)) +
       data("Time to fill Focus", E.period(s).toFixed(2) + " s") +
+      data(
+        "Banked Drake bonus",
+        "+" + rate((100 * s.drakeBond) / Math.max(1, E.zone(s))) + "% crystals",
+      ) +
       data("Counters", fmt(s.counters)) +
       data("Spirits cleared", fmt(s.allKills)) +
       data("Rebirths", s.runs) +
@@ -818,12 +950,12 @@ function help() {
       "Tap the landscape or press Space. Each conscious hero earns Light continuously. Only hits take HP from a spirit. Each win grants a chest, with double rewards from dragons.",
     ) +
       title(
-        "2 · Focus and counters",
-        "Levels speed up Focus. Every hit you land adds 10 points. At 100 your leader releases the power stored by the team. When Counter appears, strike to cancel the enemy attack, deal triple damage and gain 30 Focus instead. A hit from a spirit delays your next attack but leaves your Light and stored power intact.",
+        "2 · Focus and Guard",
+        "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.42 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry.",
       ) +
       title(
         "3 · Switch and recover",
-        "Tap the HP and Focus display to switch leaders. Reserves recover 2% of maximum HP per second. Counter heals the leader for 20%. At zero HP, another hero takes over. Each hero sits out for 1, 2, 4 and then 8 minutes per KO until rebirth. KO heroes produce no Light. With one or two recruits, Rally cuts five seconds off recovery. Three simultaneous KOs end the game. Use Load Game to return to a previous save. Wounds and KO timers are preserved.",
+        "Switch leaders using the Focus display. Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first dragon, losing every recruited hero ends the battle. Offline or after 20 seconds without input, the party camps before a fatal blow and keeps its earnings. Resume with the same wounds.",
       ) +
       title(
         "4 · Invest",
@@ -831,40 +963,104 @@ function help() {
       ) +
       title(
         "5 · Multiply",
-        "Each third tap triggers the final hero’s technique. Change your order in Echoes. Spend a scale in the Forge after each dragon. A full Overdrive meter makes all Light gains four times as fast for a short time.",
+        "Each of the three notes has a role. The first builds Focus, heals the leader or charges Overdrive. The second wards, heals reserves or marks the finishing strike. Spend Drake scales at the Forge. Each island has a different rule.",
       ) +
       title(
         "6 · Rebirth",
-        "Earn 85K Light and defeat three dragons for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers every future run. Rehire your heroes to restore their saved notes.",
+        "Earn 85K Light and defeat three dragons for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate powers an automatic echo. Choose a Dawn path before the first dragon in later runs. At six Rebirths, road memory accelerates earlier stages. Complete all four islands to unlock Forge automation.",
       ) +
       gold("close", "Back to the sky"),
   );
 }
+function campSummary(earned, kills, dt) {
+  show(
+    "camp",
+    "Camp · Expedition paused",
+    title(
+      "Your party withdrew safely",
+      "The last lethal blow was avoided. Light and victories earned before camp are saved. No production or recovery takes place at camp.",
+    ) +
+      data("Light gained", fmt(earned)) +
+      data("Spirits defeated", kills) +
+      data(
+        "Current enemy",
+        E.spirits[E.spirit(s)] + " · " + rate(E.hp(s) - s.progress) + " HP",
+      ) +
+      s.levels
+        .map((n, i) =>
+          n
+            ? data(
+                heroes[i][0],
+                s.rest[i] ? "KO · " + clock(s.rest[i]) : hpText(i) + " HP",
+              )
+            : "",
+        )
+        .join("") +
+      gold("resumeBattle", "Return to battle") +
+      button("close", "Stay at camp"),
+  );
+}
 function collect(dt) {
-  const before = s.run;
-  E.tick(s, dt);
-  if (E.defeated(s)) return gameOver();
-  if (dt > 60 && s.run - before >= 1) {
+  const before = s.run,
+    kills = s.kills,
+    already = s.camp;
+  E.tick(s, dt, undefined, undefined, true);
+  save();
+  if (s.camp && !already)
+    return campSummary(s.run - before, s.kills - kills, dt);
+  if (!s.camp && dt > 60 && s.run - before >= 1) {
     show(
       "away",
       "Welcome back",
       title(
         "Your heroes kept going",
-        "In " +
-          Math.floor(Math.min(28800, dt) / 60) +
-          " minutes of offline time, your team earned",
+        Math.floor(Math.min(28800, dt) / 60) + " minutes of offline time",
       ) +
         "<h2>" +
         coin +
         " " +
         fmt(s.run - before) +
         " Light</h2>" +
+        data("Spirits defeated", s.kills - kills) +
         gold("close", "Continue"),
     );
   }
+}
+function guardHit() {
+  if (!playing || dialog.open || s.camp) return;
+  if (waitingForCounter) {
+    waitingForCounter = false;
+    last = Date.now();
+  } else update();
+  if (!playing) return;
+  const result = E.guard(s);
+  if (!result) return;
+  if (result.kind === "perfect") {
+    stopCast();
+    enemyCasting = false;
+    impact(result);
+    notice("Perfect parry · Leader healed");
+  } else if (result.kind === "block") {
+    notice("Guard raised · Next blow halved");
+    play("note", 1);
+  } else notice("Too early · Guard cooling down");
+  paint();
   save();
 }
+function resumeBattle() {
+  close();
+  if (E.breakCamp(s)) {
+    resetCombat();
+    lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+    paint();
+    save();
+    notice("Expedition resumed · HP unchanged");
+  }
+}
 function hit() {
+  if (!playing || dialog.open) return;
+  if (s.camp) return resumeBattle();
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   if (waitingForCounter) {
@@ -884,11 +1080,7 @@ function hit() {
   taps.push(now);
   s.best = Math.min(120, Math.max(s.best, taps.length));
   const hit = E.prepare(s);
-  if (hit.counter) {
-    stopCast();
-    enemyCasting = false;
-  }
-  const delay = windup(hit.hero, hit.finisher || hit.counter, true);
+  const delay = windup(hit.hero, hit.finisher, true);
   pending.push({
     at: Math.max(Date.now() + delay, pending.at(-1)?.at ?? 0),
     hit,
@@ -940,7 +1132,7 @@ function reward(loot, delay = 0) {
   arrival = delay;
   play("loot");
   if (before < 6 && s.kills >= 6 && !s.bond)
-    notice("Spirits unlocked · First Drake scale in Forge!");
+    notice("Spirits unlocked · Drake scale · Full party defeat now possible");
   else if (Math.floor(before / 24) < Math.floor(s.kills / 24))
     notice(E.islands[E.island(s)] + " unlocked!");
   else if (crossed) notice("Drake scale earned · Spend it in Forge");
@@ -986,7 +1178,7 @@ function loadFile() {
         show(
           "lost",
           "Game Over",
-          "This save already contains three KOs. Choose an earlier save." +
+          "This save already contains a defeated party. Choose an earlier save." +
             button(playing ? "settings" : "load", "Back"),
         );
         return;
@@ -1048,9 +1240,10 @@ function gameOver() {
 }
 function lastCounter(state) {
   return (
+    !state.camp &&
     E.canCounter(state) &&
-    state.rest.filter((t) => t > E.threat(state)).length === 2 &&
-    E.health(state, state.leader) <= E.strength(state)
+    state.levels.filter((_, i) => E.standing(state, i)).length === 1 &&
+    E.health(state, state.leader) <= E.incomingDamage(state)
   );
 }
 function begin(state, away = false) {
@@ -1069,6 +1262,8 @@ function begin(state, away = false) {
   lead = -1;
   resetCombat();
   playing = true;
+  lastAction = Date.now();
+  idleFrom = { run: s.run, kills: s.kills };
   $("#scene").append($("#appActions"), $("#tip"));
   $("#tip").classList.remove("on");
   $("#opening").hidden = true;
@@ -1078,12 +1273,13 @@ function begin(state, away = false) {
   if (away) collect((last - s.time) / 1000);
   else save();
   if (playing) paint();
-  if (waitingForCounter) notice("Paused · Tap Counter to resume");
+  if (waitingForCounter) notice("Paused · Tap Guard or Strike to resume");
 }
 function newRun() {
   const { music, effects, mute, calm } = s;
   saved = true;
   begin({ ...E.fresh(), music, effects, mute, calm });
+  notice("Strike for Light · Guard glows during enemy windup");
 }
 function chooseNew() {
   let exists = true;
@@ -1112,7 +1308,7 @@ function slot(name, label) {
     return (
       '<div class="slot empty"><b>' +
       label +
-      "</b><small>Game Over · Three KOs</small></div>"
+      "</b><small>Game Over · Party KO</small></div>"
     );
   }
   const date = new Date(state.time);
@@ -1213,10 +1409,72 @@ function act(a, i) {
       return;
   }
   if (!playing) return;
+  if (
+    !dialog.open &&
+    !s.camp &&
+    !waitingForCounter &&
+    a !== "strike" &&
+    a !== "guard"
+  ) {
+    update();
+    if (!playing) return;
+  }
 
   switch (a) {
     case "strike":
       return hit();
+    case "guard":
+      return guardHit();
+    case "resumeBattle":
+      return resumeBattle();
+    case "forgeAuto":
+      if (E.automationUnlocked(s)) {
+        s.forgeAuto = !s.forgeAuto;
+        panel();
+      }
+      break;
+    case "priority":
+      if (E.automationUnlocked(s) && E.priorities[i]) {
+        s.forgeOrder = i;
+        panel();
+      }
+      break;
+    case "doctrines":
+      return show(
+        "doctrines",
+        "Dawn paths",
+        "<p>Choose a path before the first dragon of each run. More paths unlock with Rebirths.</p>" +
+          E.doctrines
+            .map(
+              ([name, desc, runs], j) =>
+                '<div class="row"><div>' +
+                title(name, desc) +
+                "</div>" +
+                (E.doctrineUnlocked(s, j) && s.kills < 6
+                  ? button(
+                      "doctrine:" + j,
+                      s.doctrine === j ? "Selected" : "Choose",
+                      s.doctrine === j ? "chip active" : "chip",
+                    )
+                  : "<small>" +
+                    (s.doctrine === j
+                      ? "Selected"
+                      : E.doctrineUnlocked(s, j)
+                        ? "Next run"
+                        : "Rebirth " + runs) +
+                    "</small>") +
+                "</div>",
+            )
+            .join("") +
+          button("close", "Back"),
+      );
+    case "doctrine":
+      if (E.chooseDoctrine(s, i)) {
+        close();
+        panel();
+        notice(E.doctrines[i][0] + " path selected");
+      }
+      break;
     case "tab":
       tab = i;
       panel();
@@ -1240,16 +1498,16 @@ function act(a, i) {
         hire = !prior;
       if (!E.recruit(s, i, qty))
         return notice(
-          s.levels[i] === 1800
-            ? "Level cap reached"
-            : fmt(Math.ceil(E.price(s, i) - s.light)) + " more Light needed",
+          s.rest[i]
+            ? "This hero is recovering"
+            : s.levels[i] === 1800
+              ? "Level cap reached"
+              : fmt(Math.ceil(E.price(s, i) - s.light)) + " more Light needed",
         );
       play("buy");
       if (hire) {
-        s.leader = i;
-        E.syncParty(s);
         panel();
-        notice(heroes[i][0] + " joined · Set a new note in Echoes!");
+        notice(heroes[i][0] + " joined · Tap portrait to change leader");
       } else if (Math.floor(s.levels[i] / 15) > Math.floor(prior / 15))
         notice(heroes[i][0] + " · Production doubled!");
       break;
@@ -1257,7 +1515,10 @@ function act(a, i) {
     case "hero":
       show(
         "hero",
-        heroes[i][0] + " · " + heroes[i][1],
+        heroes[i][0] +
+          " · " +
+          heroes[i][1] +
+          (s.leader === i ? " · Leader" : ""),
         '<img src="art/h' +
           i +
           '.webp" style="width:42%;margin:auto" alt="">' +
@@ -1276,7 +1537,7 @@ function act(a, i) {
           ) +
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
           (s.levels[i]
-            ? "<p>Tap the Focus bar to switch leaders. Reserves heal 2% HP per second. KO allies produce no Light until they return at full HP.</p>" +
+            ? "<p>Tap the Focus bar to switch leaders. Reserves heal over time. KO allies cannot earn or level until they return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
             : "<p>Hire " +
               heroes[i][0] +
@@ -1287,7 +1548,12 @@ function act(a, i) {
     case "swap":
       if (E.swap(s)) {
         play("note", s.leader);
-        notice(heroes[s.leader][0] + " leads · Reserves heal 2% per second");
+        notice(
+          heroes[s.leader][0] +
+            " leads · Reserves heal " +
+            rate(E.reserveRate(s) * 100) +
+            "% per second",
+        );
       }
       break;
     case "lead":
@@ -1295,8 +1561,7 @@ function act(a, i) {
         close();
         return notice("This hero is recovering");
       }
-      s.leader = i;
-      E.syncParty(s);
+      E.leadWith(s, i);
       close();
       panel();
       break;
@@ -1345,8 +1610,8 @@ function act(a, i) {
         "guide",
         "Choose your refrain",
         title(
-          "Every third tap",
-          "Your heroes attack in order. The last note triggers a special move. Editing a note restarts the phrase.",
+          "Three distinct notes",
+          "The first note adds Focus, mends or charges. The second wards the party, heals reserves or marks the finisher. The third triggers the special move. Editing a note restarts the phrase.",
         ) +
           E.arts
             .map(([name, desc], i) => title(heroes[i][0] + " · " + name, desc))
@@ -1421,7 +1686,14 @@ function act(a, i) {
               );
             })
             .join("") +
-          data("Current spirit", rate(E.hp(s) - s.progress) + " HP left"),
+          title(E.regions[E.island(s)][0], E.regions[E.island(s)][1]) +
+          data(
+            "Current spirit",
+            E.spirits[E.spirit(s)] +
+              " · " +
+              rate(E.hp(s) - s.progress) +
+              " HP left",
+          ),
       );
       break;
     case "goals":
@@ -1469,6 +1741,10 @@ function act(a, i) {
 }
 document.addEventListener("click", (e) => {
   start();
+  if (playing) {
+    lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+  }
   if (e.target.closest("#appActions")) return;
   const b = e.target.closest("[data-act]");
   if (b) {
@@ -1478,13 +1754,27 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (!playing || dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.code === "KeyG") {
+    lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+    e.preventDefault();
+    if (!e.repeat) {
+      start();
+      guardHit();
+    }
+    return;
+  }
   if (
     e.code === "Space" &&
     (!e.target.matches("button") || e.target.id === "strike")
   ) {
     e.preventDefault();
     start();
-    if (!e.repeat) hit();
+    if (!e.repeat) {
+      lastAction = Date.now();
+      idleFrom = { run: s.run, kills: s.kills };
+      hit();
+    }
   }
 });
 document.addEventListener("input", (e) => {
@@ -1516,16 +1806,30 @@ function advance(now) {
   const dt = Math.max(0, (now - last) / 1000);
   last = now;
   if (!dt) return;
+  const unattended = now - lastAction > 20000;
   if (dt > 1) {
-    E.tick(s, dt);
+    E.tick(s, dt, undefined, undefined, unattended);
     autoCasting = enemyCasting = false;
     resetEffects();
     scene();
-  } else E.tick(s, dt, impact, incoming);
+  } else E.tick(s, dt, impact, incoming, unattended);
   if (E.defeated(s)) gameOver();
+  else if (s.camp) {
+    pending.length = 0;
+    save();
+    campSummary(
+      s.run - idleFrom.run,
+      s.kills - idleFrom.kills,
+      (now - lastAction) / 1000,
+    );
+  }
 }
 function update() {
   if (!playing || document.hidden) return;
+  if (dialog.open || s.camp) {
+    last = Date.now();
+    return;
+  }
   if (waitingForCounter) {
     if (lastCounter(s)) return;
     waitingForCounter = false;
@@ -1535,12 +1839,12 @@ function update() {
   while (pending.length && pending[0].at <= now) {
     const item = pending.shift();
     advance(item.at);
-    if (!playing) return;
+    if (!playing || s.camp) return;
     const landed = E.land(s, item.hit);
     if (landed) impact(landed);
   }
   advance(now);
-  if (!playing) return;
+  if (!playing || s.camp) return;
   const until = E.untilAttack(s),
     enemy = E.threat(s);
   if (!autoCasting && until <= 0.28 && until <= enemy) {
@@ -1570,8 +1874,10 @@ document.addEventListener("visibilitychange", () => {
     save();
     resetCombat();
   } else {
-    last = Date.now();
-    if (!waitingForCounter) collect((last - s.time) / 1000);
+    last = lastAction = Date.now();
+    idleFrom = { run: s.run, kills: s.kills };
+    if (!waitingForCounter && !dialog.open) collect((last - s.time) / 1000);
+    else save();
     if (playing) paint();
   }
   syncSound();

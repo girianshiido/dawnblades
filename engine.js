@@ -87,8 +87,19 @@ export const fmt = (n) => {
 };
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 export const fresh = () => ({
-  v: 2,
+  v: 3,
   ...vitalState(),
+  camp: false,
+  guardCD: 0,
+  ward: false,
+  mark: false,
+  pendingLevels: [0, 0, 0],
+  drakeBond: 0,
+  stageBond: 0,
+  doctrine: 0,
+  road: 0,
+  forgeOrder: 0,
+  forgeAuto: false,
   light: 0,
   run: 0,
   total: 0,
@@ -138,11 +149,17 @@ export const maxHP = (s, i) =>
 export const health = (s, i) =>
   s.rest[i] ? 0 : Math.max(0, maxHP(s, i) - Math.ceil(s.wounds[i] - 1e-8));
 export const strength = (s) =>
-  Math.round((9 + 5 * zone(s)) * [1, 0.9, 1, 1.15, 1.7, 1.9][spirit(s)]);
+  Math.round(
+    (7 + 4 * zone(s)) *
+      [1, 0.82, 0.9, 1.1, 1.65, 1.48][spirit(s)] *
+      (spirit(s) === 5 && s.progress >= hp(s) / 2 ? 1.35 : 1),
+  );
 export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
-// Unrecruited heroes never count as casualties.
-export const defeated = (s) => s.rest.every((t) => t > 0);
+// The first stage is a protected tutorial. Afterwards every recruited party faces the same stakes.
+export const defeated = (s) =>
+  (s.kills >= 6 || s.rest.every((t) => t > 0)) &&
+  s.levels.every((n, i) => !n || s.rest[i] > 0);
 // A save from an older release can already contain three KOs.
 // It is a valid record of defeat, but never a playable save.
 export const playable = (s) => !!s && !defeated(s);
@@ -150,12 +167,19 @@ export function swap(s) {
   for (let j = 1; j <= 2; j++) {
     const i = (s.leader + j) % 3;
     if (standing(s, i)) {
-      s.leader = i;
-      syncParty(s);
+      leadWith(s, i);
       return true;
     }
   }
   return false;
+}
+export function leadWith(s, i) {
+  if (!standing(s, i) || s.leader === i) return false;
+  s.leader = i;
+  syncParty(s);
+  // Blossom Shrine rewards deliberate rotations with a small incoming shield.
+  if (island(s) === 1) s.ward = true;
+  return true;
 }
 export const koTime = (count) => 60 * 2 ** Math.min(3, count);
 export function firstBack(s) {
@@ -186,6 +210,8 @@ function recover(s, i, dt) {
   s.rest[i] = Math.max(0, s.rest[i] - dt);
   if (s.rest[i] > 1e-9) return;
   s.wounds[i] = s.rest[i] = 0;
+  s.levels[i] = Math.min(1800, s.levels[i] + s.pendingLevels[i]);
+  s.pendingLevels[i] = 0;
   syncParty(s);
 }
 export function rally(s) {
@@ -197,7 +223,8 @@ export function rally(s) {
 }
 function wound(s) {
   const victim = s.leader,
-    amount = strength(s);
+    amount = incomingDamage(s);
+  s.ward = false;
   s.wounds[victim] = Math.min(maxHP(s, victim), s.wounds[victim] + amount);
   const ko = !health(s, victim);
   if (ko) {
@@ -221,11 +248,11 @@ export function changeNote(s, slot) {
 }
 export function restore(raw) {
   if (!raw) return null;
-  let s = { ...vitalState(), ...raw };
+  let s = { ...fresh(), ...raw };
   if (raw.v === 1) {
     if (!Array.isArray(raw.levels)) return null;
     s = {
-      ...raw,
+      ...s,
       ...vitalState(),
       // Old runs shared a fixed target. Align veterans with their deepest stage.
       tier: Math.min(
@@ -244,12 +271,13 @@ export function restore(raw) {
     };
     if (s.levels[0] === 0) s.levels[0] = 1;
   }
+  if (s.v === 2) s.v = 3;
   if (!valid(s)) return null;
   syncParty(s);
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 2) return false;
+  if (!s || s.v !== 3) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if (typeof v !== typeof x) return false;
@@ -290,6 +318,18 @@ export function valid(s) {
           ? v <= maxHP(s, i)
           : v < maxHP(s, i),
     ) &&
+    s.guardCD <= 5 &&
+    s.doctrine < doctrines.length &&
+    Number.isInteger(s.doctrine) &&
+    doctrineUnlocked(s, s.doctrine) &&
+    Number.isInteger(s.forgeOrder) &&
+    s.forgeOrder < priorities.length &&
+    Number.isSafeInteger(s.road) &&
+    s.road <= s.record &&
+    s.drakeBond <= zone(s) * 10 &&
+    s.stageBond <= 10 &&
+    s.pendingLevels.every((n, i) => n <= 60 && (!n || s.rest[i])) &&
+    (!s.camp || !defeated(s)) &&
     s.tier <= s.runs &&
     s.levels[0] >= 1 &&
     s.pattern.every((i) => i < 3) &&
@@ -301,7 +341,7 @@ export function valid(s) {
     Number.isSafeInteger(s.counters) &&
     s.bond <= 6 &&
     s.beat < 1 &&
-    s.boost <= 36 &&
+    s.boost <= 42 &&
     s.chain.every((n) => n < 3) &&
     s.leader < 3 &&
     s.step < 3 &&
@@ -318,6 +358,53 @@ export function valid(s) {
 }
 export const zone = (s) => Math.floor(s.kills / 6);
 export const island = (s) => Math.floor(zone(s) / 4) % 4;
+export const regions = [
+  ["Open skies", "Standard combat. Learn to build a team and guard."],
+  [
+    "Blooming ward",
+    "Switch your leader to halve the next hit to your party. Reserves heal 50% faster.",
+  ],
+  ["Ember forge", "Forge upgrades cost 20% less. Foes strike 20% harder."],
+  [
+    "Astral chorus",
+    "Finisher damage is 50% stronger. Echo production gains 25%.",
+  ],
+];
+export const doctrines = [
+  ["Balanced", "The original Dawnblades playstyle.", 0],
+  ["Vanguard", "Guard cooldown −1s. Perfect guards heal 20% HP.", 1],
+  ["Wayfarer", "Hero output +25%. Reserves heal 50% faster.", 1],
+  ["Artificer", "Forge prices −25%. Chest rewards +20%.", 3],
+  ["Starcaller", "Echo output +50%. Overdrive lasts 6s longer.", 6],
+];
+export const doctrineUnlocked = (s, i) =>
+  !!doctrines[i] && s.runs >= doctrines[i][2];
+export function chooseDoctrine(s, i) {
+  if (s.kills >= 6 || !doctrineUnlocked(s, i)) return false;
+  s.doctrine = i;
+  s.guardCD = Math.min(s.guardCD, guardCooldown(s));
+  if (s.boost > boostDuration(s)) s.boost = boostDuration(s);
+  return true;
+}
+export const priorities = [
+  ["Balanced", [0, 1, 2, 3, 4, 5, 6, 7]],
+  ["Production", [1, 5, 7, 2, 0, 3, 4, 6]],
+  ["Strikes", [0, 2, 5, 4, 1, 3, 7, 6]],
+  ["Treasury", [3, 6, 5, 1, 0, 2, 4, 7]],
+];
+export const automationUnlocked = (s) => s.record >= 96;
+const forgeGates = [0, 0, 6, 6, 12, 18, 24, 48];
+export const forgeUnlocked = (s, i) => s.record >= forgeGates[i];
+export const forgeGate = (i) => forgeGates[i];
+export const reserveRate = (s) =>
+  0.02 * (island(s) === 1 ? 1.5 : 1) * (s.doctrine === 2 ? 1.5 : 1);
+export const boostDuration = (s) =>
+  12 + s.gifts[4] * 3 + (s.doctrine === 4 ? 6 : 0);
+export const familiarRoad = (s) =>
+  s.runs >= 6 && s.kills + 24 < s.road
+    ? Math.min(12, 1 + (s.road - s.kills - 24) / 12)
+    : 1;
+
 export const spirit = (s) =>
   s.kills % 6 === 5 ? 5 : ((s.kills % 6) + zone(s) * 2) % 5;
 export const hp = (s) =>
@@ -355,7 +442,9 @@ export const gain = (s) => {
   const [light, dragons] = target(s.tier);
   if (s.run < light || zone(s) < dragons) return 0;
   const base = 1 + 1.5 * s.tier + 0.5 * Math.log2(s.run / light);
-  return Math.floor(base * (1 + 0.2 * s.items[6]) * bonus(s, 5));
+  return Math.floor(
+    base * (1 + 0.2 * s.items[6]) * (1 + s.drakeBond / Math.max(1, zone(s))),
+  );
 };
 export const aura = (s) => 1 + Math.sqrt(s.earned) * 0.32;
 export const price = (s, i, n = 1) =>
@@ -367,6 +456,7 @@ export const price = (s, i, n = 1) =>
       1e-8,
   );
 export function quote(s, i, qty) {
+  if (s.rest[i]) return [0, Infinity];
   const limit = Math.min(1800 - s.levels[i], qty);
   let lo = 0,
     hi = limit;
@@ -379,7 +469,7 @@ export function quote(s, i, qty) {
   return [n, price(s, i, n)];
 }
 export function recruit(s, i, qty) {
-  if (defeated(s)) return false;
+  if (defeated(s) || s.rest[i]) return false;
   const [n, cost] = quote(s, i, qty);
   if (!n || cost > s.light) return false;
   s.light -= cost;
@@ -391,17 +481,31 @@ export function recruit(s, i, qty) {
 export function cost(s, i, permanent = false) {
   const a = (permanent ? gifts : forge)[i],
     level = (permanent ? s.gifts : s.items)[i];
-  return level >= (a[5] || 100) ? Infinity : Math.ceil(a[3] * a[4] ** level);
+  return level >= (a[5] || 100) || (!permanent && !forgeUnlocked(s, i))
+    ? Infinity
+    : Math.ceil(
+        a[3] *
+          a[4] ** level *
+          (permanent
+            ? 1
+            : (island(s) === 2 ? 0.8 : 1) * (s.doctrine === 3 ? 0.75 : 1)),
+      );
 }
 export function buy(s, i, permanent = false) {
   const c = cost(s, i, permanent),
     wallet = permanent ? "shards" : "light";
-  if (s[wallet] < c) return false;
+  if (defeated(s) || !Number.isFinite(c) || s[wallet] < c) return false;
   s[wallet] -= c;
   if (permanent) {
     s.gifts[i]++;
     if (i === 3) {
-      s.levels = s.levels.map((n) => Math.min(1800, n + 5));
+      s.levels = s.levels.map((n, j) => {
+        if (s.rest[j]) {
+          s.pendingLevels[j] += 5;
+          return n;
+        }
+        return Math.min(1800, n + 5);
+      });
       syncParty(s);
     }
   } else s.items[i]++;
@@ -420,7 +524,7 @@ export const paths = [
 export const available = (s) =>
   Math.floor(s.kills / 6) - s.scales.reduce((a, b) => a + b, 0);
 export function infuse(s, i) {
-  if (available(s) < 1 || !paths[i]) return false;
+  if (defeated(s) || available(s) < 1 || !paths[i]) return false;
   s.scales[i]++;
   return true;
 }
@@ -449,6 +553,7 @@ export function stats(s) {
     power(s, 1) *
     1.45 ** f[1] *
     1.5 ** g[1] *
+    (s.doctrine === 2 ? 1.25 : 1) *
     (mode === 2 ? 1.25 : 1) *
     2 **
       (s.rest.some(Boolean)
@@ -471,7 +576,11 @@ export function stats(s) {
         (mode === 1 ? 1.6 : 1) *
         bonus(s, 0) *
         power(s, 0);
-  const ghost = ((tap * bonus(s, 2) * s.echo) / 10) * (0.25 + 0.15 * g[2]);
+  const ghost =
+    ((tap * bonus(s, 2) * s.echo) / 10) *
+    (0.25 + 0.15 * g[2]) *
+    (island(s) === 3 ? 1.25 : 1) *
+    (s.doctrine === 4 ? 1.5 : 1);
   return {
     each,
     passive,
@@ -479,27 +588,59 @@ export function stats(s) {
     ghost,
     ps: passive + ghost,
     loot:
-      power(s, 2) * bonus(s, 4) * (0.15 + 0.1 * f[3]) * (mode === 3 ? 1.6 : 1),
+      power(s, 2) *
+      bonus(s, 4) *
+      (s.doctrine === 3 ? 1.2 : 1) *
+      (0.15 + 0.1 * f[3]) *
+      (mode === 3 ? 1.6 : 1),
   };
 }
 const cap = (x) => Math.min(1e280, x);
-function damage(s, amount, st) {
-  let loot = 0;
-  s.progress += amount;
-  // Carry surplus forward so a large hit can clear many encounters.
-  while (s.progress >= hp(s) && s.kills < 1850) {
-    let goal = hp(s);
-    s.progress -= goal;
+export const damageMultiplier = (s, piercing = false) =>
+  familiarRoad(s) * (spirit(s) === 3 && !piercing ? 0.55 : 1);
+function damage(s, amount, st, piercing = false) {
+  let loot = 0,
+    dealt = 0;
+  // Convert the remaining raw damage separately for each enemy. Familiar
+  // road bonuses and guardian armour must not leak into later encounters.
+  let left = amount;
+  while (left > 0 && s.kills < 1850) {
+    const multiplier = damageMultiplier(s, piercing),
+      goal = hp(s);
+    const remaining = Math.max(0, goal - s.progress);
+    const hit = left * multiplier;
+    const contribution = Math.min(hit, remaining);
+    // Credit the fraction of this spirit's HP actually damaged with the
+    // Drake bonded; bank the six contributions only when its stage clears.
+    if (s.bond === 6)
+      s.stageBond += ((contribution / goal) * (bonus(s, 5) - 1)) / 6;
+    if (hit < remaining) {
+      s.progress += hit;
+      dealt += hit;
+      left = 0;
+      break;
+    }
+    dealt += remaining;
+    left = Math.max(0, left - remaining / multiplier);
+    s.progress = 0;
     loot += goal * st.loot * (s.kills % 6 === 5 ? 2 : 1);
+    if (spirit(s) === 5) {
+      s.drakeBond += s.stageBond;
+      s.stageBond = 0;
+    }
     s.seen[spirit(s)]++;
     s.kills++;
     s.enemyClock = 0;
     s.allKills++;
     s.record = Math.max(s.record, s.kills);
   }
-  if (s.kills >= 1850) s.progress %= hp(s);
+  if (s.kills >= 1850 && left > 0) {
+    const extra = left * damageMultiplier(s, piercing);
+    dealt += extra;
+    s.progress = (s.progress + extra) % hp(s);
+  }
   earn(s, loot);
-  return loot;
+  return { dealt, loot };
 }
 function earn(s, amount) {
   s.light = cap(s.light + amount);
@@ -509,7 +650,47 @@ function earn(s, amount) {
 export const enemyPeriod = (s) => [7.1, 5.6, 6.3, 6.8, 7.8, 5.2][spirit(s)];
 export const threat = (s) =>
   down(s) ? Infinity : enemyPeriod(s) - s.enemyClock;
-export const canCounter = (s) => threat(s) <= 1.25;
+export const warningWindow = (s) =>
+  spirit(s) === 1 ? 0.85 : spirit(s) === 4 ? 1.7 : 1.25;
+export const canCounter = (s) => threat(s) <= warningWindow(s);
+export const guardCooldown = (s) => (s.doctrine === 1 ? 3 : 4);
+export const incomingDamage = (s) =>
+  Math.max(
+    1,
+    Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)),
+  );
+export function guard(s) {
+  if (down(s) || s.camp || s.guardCD > 1e-8) return null;
+  s.guardCD = guardCooldown(s);
+  if (!canCounter(s)) return { kind: "early" };
+  const perfect = threat(s) <= 0.42;
+  if (!perfect) {
+    s.ward = true;
+    return { kind: "block" };
+  }
+  s.enemyClock = 0;
+  s.ward = false;
+  s.counters++;
+  s.wounds[s.leader] = Math.max(
+    0,
+    s.wounds[s.leader] -
+      Math.ceil(maxHP(s, s.leader) * (s.doctrine === 1 ? 0.2 : 0.12)),
+  );
+  const st = stats(s);
+  s.focus += 0.18;
+  s.pendingPower = cap(s.pendingPower + 0.18 * period(s) * st.ps);
+  const burst = s.focus >= 1 ? discharge(s) : 0;
+  const result = damage(s, st.tap * 1.5 + burst, st, true);
+  return { kind: "perfect", hero: s.leader, counter: true, burst, ...result };
+}
+export function breakCamp(s) {
+  if (!s.camp) return false;
+  s.camp = false;
+  // A new windup begins when the team leaves camp. Injuries and enemy HP stay.
+  s.enemyClock = 0;
+  return true;
+}
+
 export const period = (s) =>
   1.35 +
   1.05 /
@@ -534,27 +715,23 @@ export function nextStrike(s, st = stats(s)) {
   const amount = finisher
     ? [3 * st.tap, st.tap + st.passive, 2 * st.tap][hero]
     : st.tap;
-  return { hero, finisher, amount };
+  return {
+    hero,
+    finisher,
+    note: s.combo,
+    amount: amount * (finisher && island(s) === 3 ? 1.5 : 1),
+  };
 }
 // Reserve the note and parry on input. Resolve Light, Focus and HP at contact.
 export function prepare(s) {
-  if (down(s)) return null;
+  if (down(s) || s.camp) return null;
   const hit = nextStrike(s);
   s.taps++;
   s.combo = (s.combo + 1) % 3;
-  hit.counter = canCounter(s);
-  if (hit.counter) {
-    s.enemyClock = 0;
-    s.counters++;
-    s.wounds[s.leader] = Math.max(
-      0,
-      s.wounds[s.leader] - Math.ceil(maxHP(s, s.leader) * 0.2),
-    );
-  }
   return hit;
 }
 export function land(s, hit) {
-  if (!hit || !standing(s, hit.hero)) return null;
+  if (!hit || s.camp || !standing(s, hit.hero)) return null;
   const st = stats(s);
   s.charge = Math.min(
     100,
@@ -562,13 +739,31 @@ export function land(s, hit) {
       2.5 * bonus(s, 3) * (1 + 0.3 * s.items[4]) +
       (hit.finisher && hit.hero === 2 ? 10 : 0),
   );
-  earn(s, hit.amount);
-  const added = hit.counter ? 0.3 : 0.1;
+  if (hit.note === 0) s.mark = false;
+  if (hit.note === 1) {
+    if (hit.hero === 0) s.ward = true;
+    if (hit.hero === 1)
+      s.wounds = s.wounds.map((w, i) =>
+        i !== s.leader && standing(s, i)
+          ? Math.max(0, w - maxHP(s, i) * 0.05)
+          : w,
+      );
+    if (hit.hero === 2) s.mark = true;
+  }
+  const amount = hit.amount * (hit.finisher && s.mark ? 1.35 : 1);
+  if (hit.finisher) s.mark = false;
+  earn(s, amount);
+  const added = hit.note === 0 && hit.hero === 0 ? 0.13 : 0.1;
+  if (hit.note === 0 && hit.hero === 1)
+    s.wounds[s.leader] = Math.max(
+      0,
+      s.wounds[s.leader] - maxHP(s, s.leader) * 0.006,
+    );
+  if (hit.note === 0 && hit.hero === 2) s.charge = Math.min(100, s.charge + 3);
   s.focus += added;
   s.pendingPower = cap(s.pendingPower + added * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
-  const dealt = hit.amount * (hit.counter ? 3 : 1) + burst;
-  return { ...hit, burst, dealt, loot: damage(s, dealt, st) };
+  return { ...hit, burst, ...damage(s, amount + burst, st, hit.finisher) };
 }
 export function strike(s) {
   if (down(s)) {
@@ -579,19 +774,21 @@ export function strike(s) {
 }
 
 export function overdrive(s) {
-  if (down(s) || s.boost > 0 || s.charge < 100) return false;
+  if (down(s) || s.camp || s.boost > 0 || s.charge < 100) return false;
   s.charge = 0;
-  s.boost = 12 + s.gifts[4] * 3;
+  s.boost = boostDuration(s);
   return true;
 }
 // Split both live and offline time at the same combat and economy boundaries.
 // Enemy blows delay the release of power, never delete it or touch the wallet.
-export function tick(s, dt, onImpact, onEnemy) {
+export function tick(s, dt, onImpact, onEnemy, offline = false) {
   let left = Math.min(28800, Math.max(0, dt)),
     loot = 0;
   const epsilon = 1e-9;
-  while (left > epsilon && !defeated(s)) {
-    const auto = s.auto && s.gifts[5];
+  while (left > epsilon && !defeated(s) && !s.camp) {
+    const heroAuto = s.auto && s.gifts[5],
+      forgeAuto = s.forgeAuto && automationUnlocked(s);
+    const auto = heroAuto || forgeAuto;
     const cycle = down(s) ? Infinity : period(s);
     const step = Math.min(
       left,
@@ -612,24 +809,38 @@ export function tick(s, dt, onImpact, onEnemy) {
     for (let i = 0; i < 3; i++) {
       if (s.rest[i]) recover(s, i, step);
       else if (i !== s.leader && s.wounds[i])
-        s.wounds[i] = Math.max(0, s.wounds[i] - step * maxHP(s, i) * 0.02);
+        s.wounds[i] = Math.max(
+          0,
+          s.wounds[i] - step * maxHP(s, i) * reserveRate(s),
+        );
     }
     s.charge = Math.min(
       100,
       s.charge + step * bonus(s, 3) * (1 + 0.3 * s.items[4]),
     );
+    s.guardCD = Math.max(0, s.guardCD - step);
     s.boost = Math.max(0, s.boost - step);
     if (s.boost < epsilon) s.boost = 0;
     if (s.focus >= 1 - epsilon) {
-      const dealt = discharge(s);
-      const chest = damage(s, dealt, st);
-      loot += chest;
-      onImpact?.({ dealt, loot: chest, hero: s.leader });
+      const result = damage(s, discharge(s), st);
+      loot += result.loot;
+      onImpact?.({ ...result, hero: s.leader });
     }
     if (threat(s) < epsilon) {
+      // Offline retreat occurs before the last lethal impact. Do not lose the
+      // earnings from time already simulated, advance recovery, or replay it.
+      if (
+        offline &&
+        s.levels.filter((_, i) => standing(s, i)).length === 1 &&
+        health(s, s.leader) <= incomingDamage(s)
+      ) {
+        s.camp = true;
+        s.enemyClock = 0;
+        break;
+      }
       const loss = Math.min(
         s.focus,
-        [0.25, 0.2, 0.25, 0.3, 0.45, 0.4][spirit(s)],
+        [0.25, 0.18, 0.55, 0.28, 0.45, 0.38][spirit(s)],
       );
       s.focus -= loss;
       s.enemyClock = 0;
@@ -642,9 +853,19 @@ export function tick(s, dt, onImpact, onEnemy) {
       const b = Math.floor(s.beat + epsilon);
       s.step = (s.step + b) % 3;
       s.beat = Math.max(0, s.beat - b);
-      if (auto) {
-        const p = s.levels.map((n, i) => (n === 1800 ? Infinity : price(s, i)));
-        recruit(s, p.indexOf(Math.min(...p)), 1);
+      if (heroAuto) {
+        const p = s.levels.map((n, i) =>
+          n === 1800 || s.rest[i] ? Infinity : price(s, i),
+        );
+        if (Math.min(...p) !== Infinity)
+          recruit(s, p.indexOf(Math.min(...p)), 1);
+      }
+      if (forgeAuto) {
+        const order = priorities[s.forgeOrder][1];
+        // Preserve a share of the wallet for hero growth. Earlier choices
+        // get first refusal, but very expensive items never block all others.
+        const choice = order.find((i) => cost(s, i) <= s.light * 0.25);
+        if (choice !== undefined) buy(s, choice);
       }
     }
     left -= step;
@@ -661,6 +882,14 @@ export function rebirth(s) {
     shards,
     echo,
     ...vitalState(),
+    pendingLevels: [0, 0, 0],
+    camp: false,
+    guardCD: 0,
+    ward: false,
+    mark: false,
+    drakeBond: 0,
+    stageBond: 0,
+    road: s.record,
     runs: s.runs + 1,
     tier: s.tier + 1,
     earned: s.earned + a,

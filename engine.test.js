@@ -33,7 +33,8 @@ test("max and 10 cap purchases and never overspend", () => {
 });
 test("overshoot, islands and bonds", () => {
   const s = E.fresh();
-  for (let n = 0; n < 24; n++) simulateHit(s, E.hp(s));
+  for (let n = 0; n < 24; n++)
+    simulateHit(s, (E.hp(s) - s.progress) / E.damageMultiplier(s) + 1e-6);
   assert.equal(E.island(s), 1);
   assert(s.seen.every((n) => n === 4));
   s.bond = 1;
@@ -143,14 +144,18 @@ test("all 27 arrangements play in order and trigger the correct third art", () =
     assert.equal(b.amount, tap);
     assert(c.finisher && !a.finisher && !b.finisher);
     assert.equal(c.amount, [3 * tap, tap + passive, 2 * tap][c.hero]);
-    assert.equal(s.charge, c.hero === 2 ? 17.5 : 7.5);
+    assert.equal(
+      s.charge,
+      7.5 + (c.hero === 2 ? 10 : 0) + (a.hero === 2 ? 3 : 0),
+    );
     assert.equal(s.combo, 0);
   }
 });
 test("scale allocation, refund and reset after clearing dragons", () => {
   const s = E.fresh();
   assert(!E.infuse(s, 0));
-  for (let i = 0; i < 12; i++) simulateHit(s, E.hp(s));
+  for (let i = 0; i < 12; i++)
+    simulateHit(s, (E.hp(s) - s.progress) / E.damageMultiplier(s) + 1e-6);
   assert.equal(E.available(s), 2);
   const base = E.stats(s);
   assert(E.infuse(s, 1));
@@ -190,7 +195,7 @@ test("Light streams between attacks. HP changes only at contact", () => {
   assert.equal(s.progress, prev);
   const result = E.land(s, attack);
   assert.equal(s.progress, prev + result.dealt);
-  assert.equal(s.focus, focus + 0.1);
+  assert.equal(s.focus, focus + 0.13);
   const interval = E.period(s);
   s.levels[1] = 5;
   assert(E.period(s) < interval);
@@ -213,27 +218,34 @@ test("a spirit can delay but cannot steal Light or banked damage", () => {
   E.tick(s, 0.1, undefined, (enemy, loss) => log.push([enemy, loss]));
   assert.deepEqual(log[1], [4, 0.45]);
 });
-test("countering cancels the telegraph, triples damage, keeps base income and adds 30 Focus", () => {
+test("Strike cannot parry; Guard has a cooldown and a precise parry window", () => {
   const s = E.fresh();
   s.enemyClock = 7;
   const hit = E.prepare(s);
-  assert(hit.counter);
+  assert(!hit.counter);
+  assert.equal(s.counters, 0);
+  assert.equal(s.enemyClock, 7);
+  const old = (s.wounds[0] = 10);
+  const perfect = E.guard(s);
+  assert.equal(perfect.kind, "perfect");
   assert.equal(s.counters, 1);
-  assert.equal(s.progress, 0);
-  E.tick(s, 0.18, undefined, () => assert.fail("countered attack"));
-  const wallet = s.light,
-    focus = s.focus;
-  const result = E.land(s, hit);
-  assert.equal(s.light, wallet + hit.amount);
-  assert.equal(s.progress, hit.amount * 3);
-  assert.equal(s.focus, focus + 0.3);
-  assert(!E.canCounter(s));
-  assert.equal(result.loot, 0);
-  s.focus = 0.95;
-  const burst = E.strike(s);
-  assert(burst.burst > 0);
-  assert.equal(s.pendingPower, 0);
-  assert(s.focus < 0.1);
+  assert.equal(s.enemyClock, 0);
+  assert.equal(s.wounds[0], old - 4);
+  assert(s.focus >= 0.18);
+  assert(!E.guard(s));
+  E.tick(s, 4);
+  assert.equal(s.guardCD, 0);
+  s.enemyClock = E.enemyPeriod(s) - 0.9;
+  assert.equal(E.guard(s).kind, "block");
+  assert(s.ward);
+  const expected = E.incomingDamage(s);
+  E.tick(s, 0.9);
+  assert.equal(s.wounds[0], old - 4 + expected);
+  assert(!s.ward);
+  s.guardCD = 0;
+  s.enemyClock = 0;
+  assert.equal(E.guard(s).kind, "early");
+  assert(!s.ward);
 });
 test("defeating a spirit resets its attack clock and a saved partial charge survives", () => {
   const s = E.fresh();
@@ -300,8 +312,9 @@ test("levels grant real HP, reserves heal and a counter heals only the leader", 
   assert.equal(s.leader, 1);
   E.tick(s, 2);
   const before = E.health(s, 1);
-  assert(E.strike(s).counter);
-  assert.equal(E.health(s, 1), before + 6);
+  s.enemyClock = E.enemyPeriod(s) - 0.2;
+  assert.equal(E.guard(s).kind, "perfect");
+  assert.equal(E.health(s, 1), before + 4);
   E.tick(s, 2);
   assert(E.health(s, 0) > 16);
   assert(E.valid(s));
@@ -331,7 +344,7 @@ test("KO transfers command, restores the chosen refrain and never causes permane
 test("KO backoff is individual, stops at 8 minutes, supports Rally and clears on rebirth", () => {
   const s = E.fresh();
   for (const seconds of [60, 120, 240, 480, 480]) {
-    s.kills = 48;
+    s.kills = 0;
     s.wounds[0] = 29;
     s.enemyClock = E.enemyPeriod(s) - 0.1;
     E.tick(s, 0.1);
@@ -350,6 +363,8 @@ test("KO backoff is individual, stops at 8 minutes, supports Rally and clears on
     assert(E.valid(s));
   }
   s.run = 1e6;
+  s.kills = 48;
+  s.record = 48;
   assert(E.rebirth(s));
   assert.deepEqual(s.knockouts, [0, 0, 0]);
   assert.deepEqual(s.rest, [0, 0, 0]);
@@ -468,7 +483,7 @@ test("loading the last live snapshot retains all wounds, combat timers and enemy
   assert.equal(E.health(loaded, 0), 1);
   assert.equal(E.hp(loaded) - loaded.progress, 55);
   assert(E.canCounter(loaded));
-  assert(E.strike(loaded).counter);
+  assert.equal(E.guard(loaded).kind, "perfect");
   E.tick(loaded, 0.2);
   assert(E.playable(loaded));
 });
@@ -478,4 +493,258 @@ test("a smaller party can reload and Rally, but no save means no continuation", 
   assert(E.playable(s));
   assert(E.rally(s));
   assert(!E.playable(null));
+});
+test("KO levels are forbidden across bulk, auto-buy and Head Start", () => {
+  const s = E.fresh();
+  Object.assign(s, {
+    levels: [2, 8, 0],
+    rest: [10, 0, 0],
+    wounds: [36, 0, 0],
+    leader: 1,
+    light: 1e5,
+    shards: 3,
+  });
+  s.gifts[5] = 1;
+  for (const qty of [1, 10, 1800]) {
+    assert.deepEqual(E.quote(s, 0, qty), [0, Infinity]);
+    assert(!E.recruit(s, 0, qty));
+  }
+  assert.equal(E.stats(s).each[0], 0);
+  E.tick(s, 2);
+  assert.equal(s.levels[0], 2);
+  assert(E.buy(s, 3, true));
+  assert.equal(s.levels[0], 2);
+  assert.equal(s.pendingLevels[0], 5);
+  E.tick(s, 8);
+  assert(s.levels[0] >= 7);
+  assert.equal(s.pendingLevels[0], 0);
+  assert(E.valid(s));
+});
+test("manual and automatic recruitment preserve the current healthy leader", () => {
+  const s = E.fresh();
+  s.light = 10000;
+  assert(E.recruit(s, 1, 1));
+  assert.equal(s.leader, 0);
+  assert(E.leadWith(s, 1));
+  assert(E.recruit(s, 2, 1));
+  assert.equal(s.leader, 1);
+});
+test("any recruited size can lose after the tutorial, but offline always camps", () => {
+  for (let n = 1; n <= 3; n++) {
+    const s = E.fresh();
+    s.kills = 12;
+    s.record = 12;
+    s.levels = [1, n >= 2 ? 1 : 0, n >= 3 ? 1 : 0];
+    s.wounds = [29, n >= 2 ? 24 : 0, n >= 3 ? 27 : 0];
+    s.rest = [0, n >= 2 ? 20 : 0, n >= 3 ? 25 : 0];
+    s.enemyClock = E.enemyPeriod(s) - 0.1;
+    const active = structuredClone(s);
+    E.tick(active, 1);
+    assert(E.defeated(active));
+    assert(!E.playable(active));
+    const snapshots = [60, 300, 3600].map((t) => {
+      const c = structuredClone(s);
+      E.tick(c, t, undefined, undefined, true);
+      return c;
+    });
+    for (const c of snapshots) {
+      assert(c.camp);
+      assert(!E.defeated(c));
+      assert(c.run > s.run);
+      assert.equal(c.wounds[0], 29);
+      assert(E.valid(c));
+      const before = structuredClone(c);
+      E.tick(c, 28800, undefined, undefined, true);
+      assert.deepEqual(c, before);
+    }
+    assert.deepEqual(snapshots[0], snapshots[1]);
+    assert.deepEqual(snapshots[1], snapshots[2]);
+    const c = E.restore(snapshots[2]);
+    assert(E.breakCamp(c));
+    assert.equal(E.health(c, 0), 1);
+    assert.equal(c.progress, snapshots[2].progress);
+    assert.equal(c.light, snapshots[2].light);
+  }
+});
+test("Aether Drake crystal bonus records each bonded dragon only", () => {
+  const s = E.fresh();
+  s.seen[5] = 127;
+  s.kills = 18;
+  s.record = 18;
+  s.run = 100000;
+  const before = E.gain(s);
+  s.bond = 6;
+  assert.equal(E.gain(s), before);
+  s.kills = 23;
+  s.record = 23;
+  s.progress = E.hp(s) * 0.99;
+  simulateHit(s, E.hp(s) - s.progress);
+  assert(s.drakeBond > 0 && s.drakeBond < 0.01);
+  const a = E.gain(s);
+  s.bond = 0;
+  assert.equal(E.gain(s), a);
+  assert(E.rebirth(s));
+  assert.equal(s.drakeBond, 0);
+});
+test("each first and second note has a distinct tactical effect", () => {
+  for (let i = 0; i < 3; i++) {
+    const s = E.fresh();
+    s.levels = [1, 1, 1];
+    s.pattern = [i, i, 0];
+    s.wounds = [10, 10, 10];
+    E.syncParty(s);
+    E.strike(s);
+    if (i === 0) assert.equal(s.focus, 0.13);
+    if (i === 1) assert(s.wounds[0] < 10);
+    if (i === 2) assert.equal(s.charge, 5.5);
+    E.strike(s);
+    if (i === 0) assert(s.ward);
+    if (i === 1) assert(s.wounds[1] < 10 && s.wounds[2] < 10);
+    if (i === 2) assert(s.mark);
+    E.strike(s);
+    assert(!s.mark);
+  }
+});
+test("islands change rotation, recovery, prices and finisher power; guardian armour can be pierced", () => {
+  const s = E.fresh();
+  s.levels = [10, 10, 10];
+  s.kills = 24;
+  s.record = 24;
+  assert(E.leadWith(s, 1));
+  assert(s.ward);
+  assert.equal(E.reserveRate(s), 0.03);
+  const cost = E.cost(s, 1);
+  s.kills = 48;
+  s.record = 48;
+  assert.equal(E.cost(s, 1), Math.ceil(cost * 0.8));
+  s.combo = 2;
+  const a = E.nextStrike(s).amount;
+  s.kills = 72;
+  s.record = 72;
+  assert.equal(E.nextStrike(s).amount, a * 1.5);
+  s.kills = 3;
+  s.progress = 0;
+  assert.equal(E.damageMultiplier(s), 0.55);
+  assert.equal(E.damageMultiplier(s, true), 1);
+});
+test("Dawn paths unlock progressively; forge automation starts only after first circuit", () => {
+  const s = E.fresh();
+  assert(!E.chooseDoctrine(s, 1));
+  s.runs = 1;
+  assert(E.chooseDoctrine(s, 2));
+  assert(!E.chooseDoctrine(s, 3));
+  s.kills = 6;
+  assert(!E.chooseDoctrine(s, 1));
+  s.kills = 0;
+  s.runs = 6;
+  assert(E.chooseDoctrine(s, 4));
+  s.road = s.record = 95;
+  assert(E.familiarRoad(s) > 1);
+  s.kills = 72;
+  assert.equal(E.familiarRoad(s), 1);
+  s.kills = 0;
+  s.light = 1e6;
+  s.forgeAuto = true;
+  s.forgeOrder = 1;
+  E.tick(s, 1);
+  assert.deepEqual(
+    s.items,
+    E.forge.map(() => 0),
+  );
+  s.record = 96;
+  E.tick(s, 1);
+  assert.equal(s.items[1], 1);
+  assert(E.valid(s));
+});
+test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", () => {
+  const s = E.fresh();
+  s.v = 2;
+  s.levels = [10, 5, 0];
+  s.rest = [0, 5, 0];
+  s.wounds = [3, 40, 0];
+  s.light = 10e6;
+  s.kills = 42;
+  s.record = 42;
+  s.items[2] = 1;
+  for (const k of [
+    "camp",
+    "guardCD",
+    "ward",
+    "mark",
+    "pendingLevels",
+    "drakeBond",
+    "stageBond",
+    "doctrine",
+    "road",
+    "forgeOrder",
+    "forgeAuto",
+  ])
+    delete s[k];
+  const r = E.restore(s);
+  assert.equal(r.v, 3);
+  for (const k of ["levels", "rest", "wounds", "light", "kills", "items"])
+    assert.deepEqual(r[k], s[k]);
+  assert(E.valid(r));
+});
+test("first 10 rebirths remain reachable with deliberate guards and routine upgrades", () => {
+  const s = E.fresh();
+  let time = 0,
+    successful = 0,
+    parries = 0;
+  while (successful < 10 && time < 18000) {
+    E.tick(s, 0.1);
+    time += 0.1;
+    assert(!E.defeated(s), "party lost during guarded simulation");
+    if (E.threat(s) <= 0.38 && E.guard(s)?.kind === "perfect") parries++;
+    const step = Math.round(time * 10);
+    if (step % 10 === 0) {
+      E.strike(s);
+      s.best = 10;
+    }
+    if (step % 50 === 0) {
+      E.goals.forEach((_, i) => E.claim(s, i));
+      for (let j = 0; j < 20; j++) {
+        const costs = s.gifts.map((_, i) => E.cost(s, i, true));
+        if (!E.buy(s, costs.indexOf(Math.min(...costs)), true)) break;
+      }
+      for (let j = 0; j < 700; j++) {
+        const costs = [
+          ...s.levels.map((n, i) =>
+            s.rest[i] || n === 1800 ? Infinity : E.price(s, i),
+          ),
+          ...s.items.map((_, i) => E.cost(s, i)),
+        ];
+        if (Math.min(...costs) > s.light) break;
+        const i = costs.indexOf(Math.min(...costs));
+        if (i < 3) {
+          if (!E.recruit(s, i, 1)) break;
+        } else if (!E.buy(s, i - 3)) break;
+      }
+      while (E.infuse(s, 1)) {}
+      if (s.kills >= 6) s.bond = 2;
+      if (s.levels[1] && !s.rest.some(Boolean)) {
+        s.pattern = [0, 0, 1];
+        E.syncParty(s);
+      }
+      E.overdrive(s);
+    }
+    if (E.gain(s)) {
+      assert(E.valid(s));
+      assert(E.rebirth(s));
+      successful++;
+      E.chooseDoctrine(s, 1);
+    }
+  }
+  assert.equal(successful, 10);
+  assert(parries > 0);
+});
+test("a regular strike cannot auto-counter or automatically prevent enemy hits", () => {
+  const s = E.fresh();
+  let blows = 0;
+  for (let i = 0; i < 30; i++) {
+    E.tick(s, 1, undefined, () => blows++);
+    E.strike(s);
+  }
+  assert(blows > 0);
+  assert.equal(s.counters, 0);
 });

@@ -2500,3 +2500,217 @@ dialog::backdrop {
     padding: 10px;
   }
 }
+
+/* Dawnblades 3: separate offence, guard and overdrive without widening the scene. */
+#controls {
+  width: min(94%, 660px);
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+}
+#strike {
+  flex: 1 1 50%;
+  max-width: 330px;
+  min-width: 0;
+  padding: 0 12px;
+}
+#burst,
+#guard {
+  position: static;
+  flex: 0 1 130px;
+  min-width: 0;
+  width: auto;
+  font-size: clamp(11px, 1.3vw, 15px);
+  height: clamp(42px, 8cqh, 65px);
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-content: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+#guard {
+  border: 1px solid #97daf9;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #244b7f, #172d55);
+  box-shadow:
+    inset 0 0 0 1px #91b6e538,
+    0 3px 8px #081730ad;
+  color: #e3f7ff;
+}
+#guard .bar {
+  flex: 100%;
+  margin: 0;
+  height: 7px;
+  padding: 1px;
+  border-color: #76a5ca;
+}
+#guardClock {
+  background: linear-gradient(90deg, #6dabff, #9cf8df);
+  height: 100%;
+  display: block;
+  border-radius: 8px;
+}
+#guard.ready {
+  border-color: #ffbe72;
+  box-shadow: 0 0 15px #ff993f9c;
+  background: linear-gradient(145deg, #865326, #51324b);
+}
+#guard.perfect {
+  background: linear-gradient(145deg, #8fead9, #2869a4);
+  color: #fff;
+  box-shadow: 0 0 20px #81fff9;
+}
+#guard:disabled,
+#burst:disabled {
+  opacity: 0.55;
+}
+#guardLabel,
+#boostlabel {
+  font-weight: 800;
+}
+#nextHero {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  font: 700 clamp(9px, 1.05vw, 12px) Nunito;
+  color: #fff4db;
+  text-shadow: 0 1px 4px #0e1a31;
+  background: #162842c9;
+  padding: 2px 8px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+#frontName,
+#enemyTrait,
+#regionRule {
+  display: block;
+  font: 700 clamp(9px, 0.9vw, 13px) Nunito;
+  color: #cae2ff;
+  text-shadow: 0 2px 4px #111a31;
+  white-space: nowrap;
+}
+#frontName {
+  color: #ffd98e;
+  margin-bottom: 2px;
+}
+#enemyTrait {
+  width: max-content;
+  margin: auto;
+}
+#regionRule {
+  opacity: 0.9;
+}
+#strike.camp #beats,
+#strike.camp > [data-icon="sword"],
+#strike.camp #tapgain {
+  display: none;
+}
+.noteRole {
+  font-size: 10px;
+  opacity: 0.8;
+  display: block;
+}
+.forgeChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.gold:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (max-aspect-ratio: 13/10) {
+  #controls {
+    gap: 6px;
+    width: 96%;
+  }
+  #strike {
+    font-size: clamp(15px, 4.7vw, 22px);
+    padding: 0 5px;
+    flex: 1 1 50%;
+    min-width: 0;
+  }
+  #strike #tapgain {
+    min-width: 0;
+    font-size: clamp(10px, 3vw, 14px);
+    padding-left: 4px;
+  }
+  #guard,
+  #burst {
+    flex: 0 0 22%;
+    font-size: clamp(9px, 2.7vw, 13px);
+    padding: 3px 2px;
+    height: 40px;
+  }
+  #guard svg,
+  #burst svg {
+    width: 13px;
+    height: 13px;
+  }
+}
+@media (max-height: 530px) and (min-aspect-ratio: 13/10) {
+  #controls {
+    width: 94%;
+    gap: 5px;
+  }
+  #strike {
+    font-size: 16px;
+    height: 32px;
+    padding: 0 5px;
+  }
+  #guard,
+  #burst {
+    height: 32px;
+    font-size: 10px;
+    padding: 3px 2px;
+    flex: 0 0 24%;
+  }
+  #guard svg,
+  #burst svg {
+    width: 12px;
+    height: 12px;
+  }
+  #frontName,
+  #enemyTrait,
+  #regionRule {
+    font-size: 9px;
+  }
+}
+#nextHero {
+  bottom: 2px;
+  background: none;
+  color: #714727;
+  text-shadow: 0 1px #ffedac;
+  padding: 0;
+  line-height: 1;
+  font-size: clamp(8px, 0.85vw, 12px);
+}
+#strike:not(.camp):not(.rally) {
+  padding-bottom: 8px;
+}
+#strike.camp #nextHero,
+#strike.rally #nextHero {
+  display: none;
+}
+#focusHud #focusName {
+  position: static;
+  translate: none;
+  margin: auto;
+  display: block;
+}
+#frontName {
+  line-height: 1.05;
+  margin-bottom: 1px;
+}
+@media (min-aspect-ratio: 13/10) and (max-width: 1100px) {
+  #scene #controls {
+    width: min(calc(100% - 165px), 660px);
+    left: auto;
+    right: var(--pad);
+    translate: none;
+  }
+}

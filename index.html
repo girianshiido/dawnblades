@@ -47,7 +47,7 @@
         </div>
         <div id="result" hidden>
           <strong id="fallen"></strong>
-          <p>All three heroes are KO. Load a previous save.</p>
+          <p>All recruited heroes are KO. Load a previous save.</p>
         </div>
         <div class="commands">
           <button data-act="new">New Game</button>
@@ -55,7 +55,7 @@
           <button data-act="title" hidden>Title Screen</button>
         </div>
       </div>
-      <small class="version">v2.2.1</small>
+      <small class="version">v3.0.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -105,7 +105,8 @@
           </div>
         </header>
         <button id="place" data-act="map">
-          <small id="stage"></small><b id="isle"></b><span id="trail"></span>
+          <small id="stage"></small><b id="isle"></b><span id="trail"></span
+          ><small id="regionRule"></small>
         </button>
         <button id="quests" data-act="goals">
           <span data-icon="scroll"></span><span>Goals</span>
@@ -138,14 +139,14 @@
             <img id="hero" src="art/h0.webp" alt="Kael" draggable="false" />
           </div>
           <button id="focusHud" data-act="swap" disabled>
-            <b id="focusName">Focus</b>
+            <small id="frontName"></small><b id="focusName">Focus</b>
             <div class="bar"><i id="focus"></i></div>
           </button>
           <div id="foe" class="actor">
             <div id="health">
               <b id="monster"></b>
               <div class="bar"><i id="hp"></i></div>
-              <small id="life"></small>
+              <small id="life"></small><small id="enemyTrait"></small>
             </div>
             <img id="mob" src="art/m0.webp" alt="" draggable="false" />
           </div>
@@ -153,9 +154,14 @@
         <canvas id="effects"></canvas>
         <div id="controls">
           <button id="strike" data-act="strike">
-            <span id="beats" aria-hidden="true"><i></i><i></i><i></i></span>
+            <small id="nextHero"></small
+            ><span id="beats" aria-hidden="true"><i></i><i></i><i></i></span>
             <span data-icon="sword"></span><span id="verb">Strike</span
             ><span id="tapgain"></span>
+          </button>
+          <button id="guard" data-act="guard" aria-label="Guard (G)">
+            <span data-icon="wing"></span><span id="guardLabel">Guard</span
+            ><span class="bar"><i id="guardClock"></i></span>
           </button>
           <button id="burst" data-act="boost">
             <span data-icon="bolt"></span><span id="boostlabel">Overdrive</span
