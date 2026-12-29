@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v3.4.0";
+const VERSION = "dawnblades-v3.4.1";
 const assets = [
   "./",
   "index.html",
@@ -10,6 +10,7 @@ const assets = [
   "manifest.webmanifest",
   "bestiary.js",
   "battle-art.js",
+  "backdrop.js",
   "pwa.js",
   "icon.png",
   "icon512.webp",

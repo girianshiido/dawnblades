@@ -1,4 +1,6 @@
 import {atlasInfo,motion,camera} from "./battle-art.js";
+import {realms} from "./bestiary.js";
+import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
 const $ = (q) => document.querySelector(q);
 const canvas = $("#effects"),
   ctx = canvas.getContext("2d"),
@@ -64,10 +66,61 @@ function layoutBattle(){
   scene.style.setProperty("--battle-ground",(ch-geometry.ground)+"px");
   arrangeParty();
 }
-export function setBackdrop(id) {
+const landscapes=makeLandscapeLoader();
+let frontLandscape=null, previousLandscape=null, landscapeFade=null;
+function displayLandscape(img,id) {
+  // Always keep a fully opaque image behind the incoming layer, even
+  // if another region is reached during a fade.
+  if(landscapeFade) {
+    landscapeFade.cancel();landscapeFade=null;
+    previousLandscape?.remove();previousLandscape=null;
+  }
+  const old=frontLandscape;
+  img.className="sky-landscape";
+  img.dataset.sky=String(id);
+  sky.append(img);
+  frontLandscape=img;
   backdrop=id;
-  sky.style.backgroundImage="url(art/sky"+id+".webp)";
   layoutBattle();
+  // Reusing a cached element cannot leave an obsolete opacity animation.
+  if(old&&old!==img) {
+    if(!reduced.matches&&!calm&&typeof img.animate==="function"&&scene.clientWidth) {
+      previousLandscape=old;
+      const fade=img.animate([{opacity:0},{opacity:1}],{duration:260,easing:"ease-out"});
+      landscapeFade=fade;
+      fade.onfinish=()=>{
+        if(landscapeFade!==fade)return;
+        old.remove();previousLandscape=null;landscapeFade=null;
+      };
+    } else old.remove();
+  }
+}
+const landscapeSwitch=makeLandscapeSwitch({ready:landscapes.ready,display:displayLandscape});
+let retryTimer=null, retryId=null, lastPrefetched=null;
+export const hasBackdrop=()=>landscapeSwitch.visible!==null;
+export function preloadBackdrop(id) {
+  // The sky ids are not numerically ordered: use the actual realm itinerary.
+  if(lastPrefetched===id)return;
+  lastPrefetched=id;
+  const index=realms.findIndex(realm=>realm.sky===id);
+  if(index<0)return;
+  void landscapes.preload(id);
+  void landscapes.preload(realms[(index+1)%realms.length].sky);
+}
+export function setBackdrop(id) {
+  if(retryId!==id){clearTimeout(retryTimer);retryTimer=null;retryId=null;}
+  const result=landscapeSwitch.show(id);
+  preloadBackdrop(id);
+  // A transient failure must leave the current image intact. Retry once
+  // automatically if the expedition has not moved to another realm.
+  result.then(ok=>{
+    if(ok||landscapeSwitch.target!==id||retryId===id)return;
+    retryId=id;
+    retryTimer=setTimeout(()=>{
+      if(landscapeSwitch.target===id)void landscapeSwitch.show(id);
+    },1800);
+  });
+  return result;
 }
 export function setParty(levels, rest, leader){
   partyLeader=leader;

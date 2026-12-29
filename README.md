@@ -1,4 +1,4 @@
-# Dawnblades 3.4.0
+# Dawnblades 3.4.1
 
 [Play Dawnblades](https://girianshiido.github.io/dawnblades/)
 
@@ -15,7 +15,7 @@ An incremental sky adventure about earning Light, forging stronger heroes, and c
 - 12 realms × 2 stages × 6 fights, 30 species, three evolution forms and occasional Gilded foes (+60% loot, stronger/faster). Species now have actual combat mechanics: regeneration after a break in contact, swift blows, Focus drain, armour exposure, enraged heavy blows, venom reducing the victim's output, spectres resisting repeated attackers, alternating dragon sweep/breath, Phoenix phase II and astral Overdrive drain. Evolved forms intensify their mechanics.
 - Rebirth requires earned Light and the **furthest boss count reached in that run**, even after setback. Extra bosses increase crystal reward by 20% each. The first ten targets advance to stages 3, 5, 7, 9, 11, 13, 15, 18, 21 and 24. Growth softens beyond stage 15; later targets grow progressively. The old 1850-fight hard stop is removed. Older saves preserve earned rewards and convert late enemy HP damage proportionally; veteran target indices are aligned to their highest region. From Rebirth 2, road memory accelerates familiar early stages. Permanent gifts, path, bonds and custom refrain survive Rebirth; acquired levels, mastery, Forge and seals reset.
 - Forge seals can be redistributed freely. Spirit bonding grants different bonuses and retains ranks across runs. Guiding Star now supports Balanced, ROI, Milestones, Survival and Recruit Team with 0/20/40% wallet reserve. Forge automation unlocks at 96 clears and ranks affordable purchases by benefit and chosen priority.
-- The 3.3 fixed camera, grounded heroes, illustrated 30-monster attack atlases, and battle effects are unchanged. Game language: English.
+- The fixed camera, grounded heroes, illustrated 30-monster attack atlases, and battle effects are preserved. The next realm is preloaded; a decoded image replaces the old landscape with a short crossfade. Initial entry waits for a valid landscape and failed or obsolete requests never erase the current one. Game language: English.
 
 ## Saving and loading
 
@@ -23,7 +23,7 @@ An incremental sky adventure about earning Light, forging stronger heroes, and c
 - **Quick Save** writes to a separate slot immediately. That slot survives New Game, rebirth, defeat and automatic saves. Each manual Quick Save replaces the previous one.
 - Tap the wing emblem to save and return to the title. **Load Game** shows both slots and supports JSON import. Both slots resume precisely at the saved combat state; only existing KO countdowns have elapsed. Queued contacts retain their remaining active time. Loading either slot makes it the active autosave.
 - The title offers New Game and Load Game. After **Game Over**, choose **Load Game** or **Accept Defeat**. Loading is exact; a lethal saved encounter may immediately kill the party. The fallen expedition is stored separately so the progress made before death remains available in Load Game after refresh. Quick Save is never overwritten by the penalty.
-- Saves from versions 1–4 migrate to schema 5 without losing purchases, XP or recorded progression. Old safe-practice saves resume ordinary combat at their saved encounter with no second penalty. The attack clock is rescaled for the new enemy timing.
+- Older saves migrate to schema 6 without losing purchases, XP or recorded progression. Old safe-practice saves resume ordinary combat at their saved encounter with no second penalty. The attack clock is rescaled for the new enemy timing.
 
 
 ## Install and play without a connection
@@ -32,6 +32,6 @@ Progress is saved in this browser. Use Settings to export or import a JSON save,
 
 ## Development
 
-Serve this directory over HTTP using `python3 -m http.server 8000`. Run `npm test` with Node 20 or later for engine and battlefield geometry checks. No build step or external runtime dependencies. Change the cache version in sw.js with each release.
+Serve this directory over HTTP using `python3 -m http.server 8000`. Run `npm test` with Node 20 or later for engine, battlefield geometry and landscape loading checks. No build step or external runtime dependencies. Change the cache version in sw.js with each release.
 
 Four original directly generated instrumental audio tracks (title, journey, boss, rebirth) replace the former FluidSynth loop. Eight original generated sound-effect clips cover sword strikes, magic, impacts, parries, defeat, purchase, Overdrive and dragon roars. Mira uses a filtered and slowed magic cue. Playback has variation and a polyphony limit; brief boss encounters do not interrupt the soundtrack. Original character poses, spirits and landscape art were generated for Dawnblades. Each of the 30 enemies has a packed 2×2 WebP atlas; all 30 atlases and three KO poses are cached for offline play. Nunito and Lora are bundled with their SIL Open Font Licenses in art/.

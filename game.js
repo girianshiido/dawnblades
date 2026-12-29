@@ -15,6 +15,8 @@ import {
   setMonster,
   setParty,
   setBackdrop,
+  preloadBackdrop,
+  hasBackdrop,
   setMusicScene,
 } from "./stage.js";
 const $ = (q) => document.querySelector(q),
@@ -43,6 +45,7 @@ function markDefeat() {
 }
 
 let playing = false,
+  entering = false,
   waitingForCounter = false,
   quickTimer, fallenState=null, retreatFrom=null;
 function readSlot(name) {
@@ -986,7 +989,7 @@ function help() {
   );
 }
 function guardHit() {
-  if (!playing || dialog.open) return;
+  if (entering || !playing || dialog.open) return;
   if (waitingForCounter) {
     waitingForCounter = false;
     last = Date.now();
@@ -1007,7 +1010,7 @@ function guardHit() {
   save();
 }
 function hit() {
-  if (!playing || dialog.open) return;
+  if (entering || !playing || dialog.open) return;
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   if (waitingForCounter) {
@@ -1191,19 +1194,38 @@ function requestRetreat() {
     "<p>Normal combat resumes immediately. Defeating earlier monsters yields Light and XP, but never duplicate Boss seals. Your Quick Save remains untouched.</p>"+
     gold("confirmRetreat","Accept defeat & return")+button("close","Cancel"));
 }
-function acceptRetreat(){
+async function acceptRetreat(){
   const state=retreatFrom;
   retreatFrom=null;
   if(!state || !E.retreat(state)) return;
   saved=true;
   waitingForCounter=false;
-  begin(state);
-  notice("Setback accepted · Stage "+progress()+" · Keep fighting");
+  if(await begin(state))notice("Setback accepted · Stage "+progress()+" · Keep fighting");
 }
 
-function begin(state) {
+async function begin(state) {
+  if(entering)return false;
   if (!state) return loadMenu();
   if (E.defeated(state)) { close(); s=state; return gameOver(); }
+  // Keep the title (or old expedition on import) visible until the chosen
+  // landscape has decoded. No combat or earnings during the initial load.
+  entering=true;
+  const home=$("#opening"), loading=$("#landscapeLoading");
+  close();
+  home.setAttribute("aria-busy","true");
+  loading.hidden=false;
+  $$("#opening .commands button").forEach(b=>b.disabled=true);
+  if(playing)notice("Loading landscape…");
+  const ready=await setBackdrop(E.region(state).sky);
+  entering=false;
+  home.removeAttribute("aria-busy");
+  loading.hidden=true;
+  $$("#opening .commands button").forEach(b=>b.disabled=false);
+  if(!ready&&!hasBackdrop()) {
+    last=Date.now();
+    notice("Landscape unavailable · Try loading the game again.");
+    return false;
+  }
   // Load the exact encounter; no artificial last-blow freeze.
   waitingForCounter=false;
   close();
@@ -1229,12 +1251,13 @@ function begin(state) {
   panel();
   save();
   if (playing) paint();
+  return true;
 }
-function newRun() {
+async function newRun() {
   const { music, effects, mute, calm } = s;
   saved = true;
-  begin({ ...E.fresh(), music, effects, mute, calm });
-  notice("Strike for Light · Guard glows during enemy windup");
+  if(await begin({ ...E.fresh(), music, effects, mute, calm }))
+    notice("Strike for Light · Guard glows during enemy windup");
 }
 function chooseNew() {
   let exists = true;
@@ -1318,6 +1341,7 @@ function resume(name) {
   begin(state);
 }
 function act(a, i) {
+  if(entering)return;
   switch (a) {
     case "title":
       if (playing) {
@@ -1755,7 +1779,7 @@ function advance(now) {
   if(E.defeated(s))gameOver();
 }
 function update() {
-  if(!playing||document.hidden)return;
+  if(!playing||document.hidden||entering)return;
   if(dialog.open) {
     last=Date.now();
     return;
@@ -1815,5 +1839,6 @@ document.addEventListener("visibilitychange",()=>{
 });
 syncSound();
 menu();
+preloadBackdrop(E.region(s).sky);
 setupPWA({ show, notice, save });
 setInterval(update, 1000 / 30);
