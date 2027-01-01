@@ -667,7 +667,7 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 9);
+  assert.equal(r.v, 10);
   assert.equal(r.kills,7*N);
   for (const k of ["levels", "rest", "wounds", "light", "items"])
     assert.deepEqual(r[k], s[k]);
@@ -777,7 +777,7 @@ test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on r
 test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
  const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
  for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
- const s=E.restore(raw);assert.equal(s.v,9);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
+ const s=E.restore(raw);assert.equal(s.v,10);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
 });
 test("an underpowered, penniless defeated party can progress past its wall with repeated setbacks and zero guards",()=>{
   const s=E.fresh();Object.assign(s,{kills:3*N,runRecord:3*N,record:3*N,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
@@ -809,7 +809,7 @@ test("Overdrive cannot recharge while active and cooldown grows with duration",(
 });
 test("legacy training and active overdrive migrate with progress, no double penalty and no instant recharge",()=>{
  const s=E.fresh();Object.assign(s,{v:4,training:true,kills:13,record:18,runRecord:18,light:500,levels:[10,4,0],boost:4,charge:100,boostCD:0});
- const r=E.restore(s);assert.equal(r.v,9);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
+ const r=E.restore(s);assert.equal(r.v,10);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
 });
 test("12 realms introduce 30 distinct species, colored evolutions, rare rewards and coherent enemy scale",()=>{
  const s=E.fresh(),realms=new Set(),ids=new Set(),variants=new Set();let rare=0;
@@ -887,7 +887,7 @@ test("rapid taps preserve their direct Light and damage but cannot spam charge o
 });
 test("3.3 camp save migrates in place, keeps rewards, HP, and percentage of late foe damaged",()=>{
  const s=E.fresh();Object.assign(s,{v:5,camp:true,kills:143,record:143,runRecord:143,light:1e12,levels:[100,80,60],opened:[9,10],progress:24*1.39**143*3*.25,rest:[0,0,30],wounds:[5,5,100]});
- const r=E.restore(s);assert(r);assert.equal(r.v,9);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
+ const r=E.restore(s);assert(r);assert.equal(r.v,10);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
  assert(Math.abs(r.progress/E.hp(r)-.25)<1e-9);assert.deepEqual(r.levels,s.levels);
  assert.deepEqual(r.wounds,s.wounds);assert(E.valid(r));
 });
@@ -921,7 +921,7 @@ test("migration refunds retired Echo ranks once and keeps records and unrelated 
   const s=E.fresh();Object.assign(s,{v:7,shards:40,runs:6,tier:3,echo:110,best:70,kills:N-1,record:4*N,runRecord:N-1,levels:[23,17,11],light:1e6});
   s.gifts=[5,3,6,2,1,1];s.progress=E.hp(s)*.42;
   const r=E.restore(s);
-  assert(r);assert.equal(r.v,9);assert.equal(r.shards,166);assert.deepEqual(r.gifts,[5,3,0,2,1,1]);
+  assert(r);assert.equal(r.v,10);assert.equal(r.shards,166);assert.deepEqual(r.gifts,[5,3,0,2,1,1]);
   assert.equal(r.best,110);assert(!("echo" in r));assert.equal(r.light,s.light);
   assert.equal(r.kills,s.kills);assert(Math.abs(r.progress/E.hp(r)-.42)<1e-12);
   assert.deepEqual(E.restore(r),r);
@@ -1013,7 +1013,7 @@ test("all six locations of a v6 stage migrate with the same boss count, family, 
     s.progress=E.hp(s)*.42;s.enemyClock=E.enemyPeriod(s)*.34;
     const species=E.monster(s).id;
     const restored=E.restore(s);
-    assert(restored);assert.equal(restored.v,9);assert.equal(E.zone(restored),stage);
+    assert(restored);assert.equal(restored.v,10);assert.equal(E.zone(restored),stage);
     assert.equal(E.clearedBosses(restored),stage);assert.equal(E.monster(restored).id,species);
     assert.equal(E.isBoss(restored),i===5);assert.equal(E.regionIndex(restored),E.regionIndex(s));
     assert(Math.abs(restored.progress/E.hp(restored)-.42)<1e-12);
@@ -1055,13 +1055,69 @@ test("3.7.0 save migration preserves percentage of a wounded boss, phase, funds,
   E.queueStrike(old,{hero:0,amount:12345,finisher:false,note:0},.2);
   const oldStrength=E.strength(old),oldPeriod=E.enemyPeriod(old);
   const restored=E.restore(JSON.parse(JSON.stringify(old)));
-  assert(restored);assert.equal(restored.v,9);
+  assert(restored);assert.equal(restored.v,10);
   assert(Math.abs(restored.progress/E.hp(restored)-.67)<1e-12);
   if(E.isBoss(old))assert(E.hp(restored)-restored.progress<(oldHP-old.progress)/10);
   else assert.equal(restored.progress,old.progress);
   assert.equal(E.strength(restored),oldStrength);
   assert.equal(E.enemyPeriod(restored),oldPeriod);
-  assert.deepEqual(restored,{...old,v:9,progress:restored.progress});
+  assert.deepEqual(restored,{...old,v:10,progress:restored.progress});
   assert.deepEqual(E.restore(restored),restored);
  }
+});
+
+test("every recruited hero has a level-scaled mana pool; spells require MP, cast time and independent plus shared cooldowns",()=>{
+ const s=E.fresh();Object.assign(s,{levels:[15,12,10],kills:3*N-1,record:3*N-1,runRecord:3*N-1,enemyClock:0});
+ E.syncParty(s);
+ assert(E.maxMP(s,0)>E.maxMP(E.fresh(),0));
+ const max=E.maxMP(s,0),cost=E.spellCost(s,0);
+ const b=E.castMagic(s,0);assert(b);assert.equal(E.mana(s,0),max-cost);assert(!E.castMagic(s,0));assert(!E.castMagic(s,2));
+ const hits=[];const policy={oneEncounter:true};
+ E.tick(s,.20,h=>hits.push(h),undefined,false,policy);
+ assert.equal(hits.length,0);assert(E.mana(s,0)>=max-cost);
+ const saved=E.restore(JSON.parse(JSON.stringify(s)));
+ assert.deepEqual(saved,s);
+ E.tick(saved,.25,h=>hits.push(h),undefined,false,policy);
+ assert.equal(hits.filter(h=>h.magic).length,1);assert(hits[0].dealt>0);
+ assert.equal(saved.castSlot,6);assert(!E.spellReady(saved,0));assert(!E.spellReady(saved,2));
+ E.tick(saved,1.4,undefined,undefined,false,policy);
+ assert(E.spellReady(saved,2));assert(!E.spellReady(saved,0));
+ assert(E.valid(saved));
+ const depleted=E.fresh();depleted.manaUsed[0]=E.maxMP(depleted,0);assert(!E.castMagic(depleted,0));
+ const absent=E.fresh();assert(!E.castMagic(absent,4));
+});
+
+test("six magic effects are mechanically distinct, cost mana, never resurrect or grant unearned Light",()=>{
+ const make=()=>{const s=E.fresh();Object.assign(s,{levels:[20,20,20],kills:6*N-1,record:6*N-1,runRecord:6*N-1});E.syncParty(s);return s;};
+ const perform=(s,id)=>{let hit;assert(E.castMagic(s,id));E.tick(s,E.spells[id].cast+.001,h=>{if(h.magic)hit=h},undefined,false,{oneEncounter:true});assert(hit&&!hit.fizzle);assert(E.valid(s));return hit};
+ const flare=make(),nova=make();assert(perform(flare,0).dealt>0);assert(perform(nova,4).dealt>0);
+ const aegis=make(),base=E.incomingDamage(aegis);perform(aegis,1);assert(aegis.bulwark>5.9);assert.equal(E.incomingDamage(aegis),Math.round(base*.5));
+ const heal=make();heal.wounds=heal.levels.map((_,i)=>Math.floor(.7*E.maxHP(heal,i)));heal.rest[2]=20;heal.knockouts[2]=1;
+ const before=heal.wounds.slice();perform(heal,2);assert(heal.wounds[0]<=before[0]-E.maxHP(heal,0)*.35);assert(heal.wounds[1]<before[1]);assert.equal(heal.wounds[2],before[2]);assert(heal.rest[2]>0);
+ const spring=make();spring.manaUsed=[E.maxMP(spring,0)*.6,0,E.maxMP(spring,2)*.6];const beforeMP=spring.manaUsed.slice();perform(spring,3);
+ assert(spring.manaUsed[0]<beforeMP[0]-E.maxMP(spring,0)*.19);assert(spring.manaUsed[2]<beforeMP[2]-E.maxMP(spring,2)*.19);assert(spring.manaUsed[1]>0);
+ const surge=make(),power=E.damageMultiplier(surge,true,0);perform(surge,5);assert(surge.surge>7.9);assert(Math.abs(E.damageMultiplier(surge,true,0)-1.4*power)<1e-12);
+});
+
+test("mana and casting freeze offline; KO blocks magic and regeneration; rebirth and v9 migration initialize full mana",()=>{
+ const s=E.fresh();Object.assign(s,{levels:[20,18,16],kills:N-1,record:N-1,runRecord:N-1});E.syncParty(s);
+ assert(E.castMagic(s,4));const snap=structuredClone(s);
+ E.tick(s,120,undefined,undefined,true);assert.deepEqual(s,snap);
+ s.rest[2]=60;s.knockouts[2]=1;const spent=s.manaUsed[2];let result;
+ E.tick(s,.6,h=>{if(h.magic)result=h},undefined,false,{oneEncounter:true});
+ assert(result?.fizzle);assert.equal(s.manaUsed[2],spent);assert(!E.spellReady(s,4));
+ const old=E.fresh();old.v=9;old.levels=[50,40,30];for(const k of ["manaUsed","spellCD","castSlot","castTime","spellLock","bulwark","surge"])delete old[k];
+ const r=E.restore(old);assert(r);assert.equal(r.v,10);assert(r.levels.every((_,i)=>E.mana(r,i)===E.maxMP(r,i)));
+ Object.assign(r,{kills:3*N,runRecord:3*N,record:3*N,run:85000});assert(E.castMagic(r,0));assert(E.rebirth(r));assert.deepEqual(r.manaUsed,[0,0,0]);assert.deepEqual(r.spellCD,[0,0,0,0,0,0]);assert.equal(r.castSlot,6);assert(E.valid(r));
+});
+
+test("casting bosses periodically telegraph magic that hits all conscious heroes and cannot be parried",()=>{
+ const make=()=>{const s=E.fresh();Object.assign(s,{kills:6*N-1,record:6*N-1,runRecord:6*N-1,levels:[120,120,120],enemyTurns:2});E.syncParty(s);assert.equal(E.monster(s).id,11);return s};
+ const hit=s=>{let blow;s.enemyClock=E.enemyPeriod(s)-.1;E.tick(s,.11,undefined,(_,__,b)=>{blow=b},false,{oneEncounter:true});return blow;};
+ const s=make();assert(E.areaMagic(s));s.enemyClock=E.enemyPeriod(s)-.1;const before=s.enemyClock;
+ assert.equal(E.guard(s).kind,"unblockable");assert.equal(s.enemyClock,before);assert.equal(s.counters,0);assert.equal(s.guardCD,0);
+ s.ward=true;const blow=hit(s);assert(blow?.area);assert.deepEqual(blow.hits.map(h=>h.victim),[0,1,2]);assert(s.wounds.every(w=>w>0));assert(!E.areaMagic(s));assert(E.valid(s));
+ const shielded=make();shielded.bulwark=3;const shieldedBlow=hit(shielded);assert(shieldedBlow.area);assert(shieldedBlow.amount<=Math.ceil(blow.amount*.5)+1);
+ const ko=make();ko.rest[1]=60;ko.knockouts[1]=1;const koBlow=hit(ko);assert.deepEqual(koBlow.hits.map(h=>h.victim),[0,2]);
+ const regular=E.fresh();regular.kills=N-1;regular.enemyTurns=2;assert(!E.areaMagic(regular));
 });

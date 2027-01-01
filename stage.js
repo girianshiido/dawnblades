@@ -482,6 +482,69 @@ export function strikeFx(i, text, finisher, manual) {
   for (let n = 0; n < (finisher ? 12 : manual ? 5 : 3); n++)
     spark(x, y, t, color, finisher ? 1.35 : 1);
 }
+// Each spell has a different visual language. The charging seal is tied
+// to the actual active-time cast; the impact is emitted only when it lands.
+const spellColors=["#ff9850","#ffda83","#70f7ab","#73eaff","#d79bff","#b5a2ff","#f27bff"];
+export function magicCastFx(id,duration){
+  const hero=Math.floor(id/2),actor=actors[hero];
+  if(calm||!actor||actor.hidden||actor.classList.contains("ko"))return;
+  const r=relativeRect(actor),x=r.left+r.width*.5,y=r.top+r.height*.66,t=performance.now();
+  enqueue({kind:"magiccast",id,x,y,t,life:Math.max(90,duration*1000),color:spellColors[id],size:Math.max(20,r.height*.42)});
+  actor.querySelector("img").animate([{filter:"brightness(1)"},{filter:"brightness(1.7) drop-shadow(0 0 7px "+spellColors[id]+")",offset:.65},{filter:"brightness(1)"}],{duration:Math.max(120,duration*1000),easing:"ease-in-out"});
+}
+function spellBloom(id,x,y,size,life=720,enemy=false){
+  const t=performance.now(),color=spellColors[id];
+  enqueue({kind:"magic",id,x,y,size:Math.max(14,size),t,life,color,enemy});
+  for(let n=0;n<9;n++)spark(x,y,t,color,1.15);
+}
+export function magicImpactFx(hit){
+  if(hit.fizzle)return;
+  const id=hit.id;
+  if(id===0||id===4){
+    const c=center();
+    // Ordinary contact/recoil remains visible, followed by the unique burst.
+    strikeFx(hit.hero,hit.damageText||"−"+hit.dealt,true,true);
+    if(!calm)spellBloom(id,c.x,c.y,Math.max(24,Math.min(c.r.width*.8,c.r.height*.85)),780);
+  }else if(!calm){
+    for(const i of hit.targets){
+      const a=relativeRect(actors[i]);
+      spellBloom(id,a.left+a.width*.55,a.top+a.height*.55,a.height*.52,850);
+    }
+  }
+}
+function drawMagic(p,u){
+  const a=p.size,fade=p.kind==="magiccast"?Math.sin(Math.PI*Math.min(.97,u))*.8+.15:(1-u)**.9;
+  ctx.globalAlpha=fade;ctx.globalCompositeOperation="lighter";
+  ctx.strokeStyle=p.color;ctx.fillStyle=p.color;ctx.lineWidth=Math.max(1,a*.032);
+  const glow=ctx.createRadialGradient(0,0,0,0,0,a*1.12);
+  glow.addColorStop(0,p.color+"95");glow.addColorStop(.42,p.color+"44");glow.addColorStop(1,p.color+"00");
+  ctx.fillStyle=glow;ctx.fillRect(-a*1.2,-a*1.2,a*2.4,a*2.4);
+  const ring=(r,flat=1)=>{ctx.beginPath();ctx.ellipse(0,0,r,r*flat,0,0,tau);ctx.stroke();};
+  const rays=(n,r,inner)=>{for(let k=0;k<n;k++){ctx.save();ctx.rotate(k*tau/n+u*.7);ctx.beginPath();ctx.moveTo(inner,0);ctx.lineTo(r,0);ctx.stroke();ctx.restore();}};
+  if(p.kind==="magiccast"){
+    ctx.rotate(u*tau*.42);let r=a*(.60+.30*u);ring(r,.75);ring(r*.79,.75);rays(8,r*1.1,r*.87);ctx.fillStyle="#fff";star(a*.12);
+  }else if(p.id===0){
+    // Expanding flame blade with two curved, tapered trails.
+    ctx.rotate(-.8+u*.45);
+    for(let k=0;k<2;k++){const r=a*(.5+.65*ease(u));ctx.beginPath();ctx.moveTo(-r*.96,r*.25);ctx.quadraticCurveTo(-r*.2,-r*.78,r,r*-.32);ctx.quadraticCurveTo(-r*.05,-r*.36,-r*.96,r*.25);ctx.closePath();ctx.fillStyle=k?"#fff1c1":p.color;ctx.fill();ctx.scale(.72,.72);ctx.rotate(.55);}
+  }else if(p.id===1){
+    const r=a*(.65+.32*ease(u));ring(r);ring(r*.86);
+    ctx.beginPath();for(let k=0;k<=6;k++){let q=k*tau/6-Math.PI/2;ctx.lineTo(Math.cos(q)*r,Math.sin(q)*r);}ctx.stroke();ctx.fillStyle="#fff2b0";star(r*.23);
+  }else if(p.id===2||p.id===3){
+    let r=a*(.65+.4*ease(u));
+    ctx.lineWidth=Math.max(1,a*.04);ctx.save();ctx.translate(0,a*.48);ring(r,.26);ring(r*.75,.25);ctx.restore();
+    for(let k=0;k<6;k++){const q=k*tau/6+u*3;ctx.save();ctx.translate(Math.cos(q)*r*.62,Math.sin(q)*r*.31-a*u*.75);ctx.fillStyle=p.color;
+      if(p.id===2){ctx.fillRect(-a*.065,-a*.19,a*.13,a*.38);ctx.fillRect(-a*.19,-a*.065,a*.38,a*.13);}
+      else{ctx.beginPath();ctx.moveTo(0,-a*.18);ctx.quadraticCurveTo(a*.24,a*.12,0,a*.16);ctx.quadraticCurveTo(-a*.24,a*.12,0,-a*.18);ctx.fill();}
+      ctx.restore();}
+  }else if(p.id===4||p.id===6){
+    const r=a*(.28+ease(u)*1.05);ring(r);ring(r*.68);rays(p.id===6?12:8,r*1.24,r*.72);
+    ctx.rotate(u*1.2);ctx.fillStyle="#fff";star(a*.32*(1-u)+a*.06);
+  }else{
+    ctx.rotate(u*.8);const r=a*(.58+.42*ease(u));ring(r,.7);rays(6,r,r*.44);
+    for(let k=0;k<3;k++){ctx.rotate(tau/3);ctx.beginPath();ctx.moveTo(-r*.3,-r*.55);ctx.lineTo(r*.17,-r*.2);ctx.lineTo(-r*.05,0);ctx.lineTo(r*.35,r*.45);ctx.stroke();}
+  }
+}
 const enemyColors = [
   "#60cdff",
   "#ff6f46",
@@ -490,12 +553,23 @@ const enemyColors = [
   "#ff5321",
   "#fed147",
 ];
-export function enemyCast(i, ms) {
+export function enemyCast(i, ms, area=false) {
   if(calm || !creature) return;
   const from=getComputedStyle(mob).transform;
   clearEnemyMotion(false);
   const {x:sx,y:sy,r}=center(), a=relativeRect(actors[partyLeader]), art=motion[creature.id];
   const target=a.left+a.width*.55;
+  if(area){
+    changePose(1);
+    enemyMotion=mob.animate([{transform:from},{transform:"scale(1.035) translateY(-2%)",offset:.75},{transform:"scale(1.045)"}],{duration:Math.max(50,ms),fill:"forwards"});
+    enqueue({kind:"magiccast",id:6,x:sx,y:sy,t:performance.now(),life:Math.max(50,ms),color:spellColors[6],size:Math.max(22,r.height*.55),enemy:true});
+    for(const actor of actors)if(!actor.hidden&&!actor.classList.contains("ko")){
+      const a=relativeRect(actor);
+      enqueue({kind:"magiccast",id:6,x:a.left+a.width*.5,y:a.bottom-a.height*.12,t:performance.now(),life:Math.max(50,ms),color:spellColors[6],size:a.height*.45,enemy:true});
+    }
+    poseTimer.push(setTimeout(()=>changePose(2),Math.max(0,ms*.79)));
+    return;
+  }
   const reach=Math.min(r.width*.85,Math.max(8,sx-target-r.width*.31))*art.reach;
   const lift=art.lift*r.height;
   changePose(1);
@@ -523,26 +597,29 @@ export function stopCast() {
   particles=particles.filter(p=>!p.enemy);
   clearEnemyMotion();
 }
-export function enemyHit(i, { amount, ko, victim }) {
-  const actor=actors[victim??partyLeader],a=relativeRect(actor),
-    x=a.left+a.width*.55,y=a.top+a.height*.43,t=performance.now();
-  const color=enemyColors[i];
-  label("−"+amount,x,y,t, "#ffb0a4");
-  if (calm) return;
+export function enemyHit(i, blow) {
+  const hits=blow.area?blow.hits:[blow],t=performance.now(),color=blow.area?spellColors[6]:enemyColors[i];
+  for(const hit of hits){
+    const actor=actors[hit.victim??partyLeader],a=relativeRect(actor);
+    label("−"+hit.amount,a.left+a.width*.55,a.top+a.height*.43,t,"#ffb0a4");
+  }
+  if(calm)return;
   poseTimer.forEach(clearTimeout);poseTimer=[];
   const from=getComputedStyle(mob).transform;
   enemyMotion?.cancel();changePose(detailedBoss(creature?.id)?5:2);
   enemyMotion=mob.animate([{transform:from,offset:0},{transform:"none",offset:1}],{duration:390,easing:"cubic-bezier(.2,.8,.25,1)"});
   poseTimer.push(setTimeout(()=>changePose(0),180),setTimeout(()=>{clearEnemyMotion()},390));
-  endAttack(victim??partyLeader);
-  const push=i===4?-.15:-.08;
-  actor.animate([
-    {transform:"none"},
-    {transform:"translateX("+push*a.width+"px) rotate(-5deg)",filter:"brightness(1.7)",offset:.18},
-    {transform:"none"}
-  ],{duration:350,easing:"ease-out"});
-  enqueue({kind:"impact",x,y,t,i:1,life:300,finisher:false,color,size:a.height*(i===4?.56:.35)});
-  for(let n=0;n<12;n++)spark(x,y,t,color);
+  for(const hit of hits){
+    const victim=hit.victim??partyLeader,actor=actors[victim],a=relativeRect(actor),x=a.left+a.width*.55,y=a.top+a.height*.43;
+    endAttack(victim);
+    const push=i===4?-.15:-.08;
+    actor.animate([{transform:"none"},{transform:"translateX("+push*a.width+"px) rotate(-5deg)",filter:"brightness(1.7)",offset:.18},{transform:"none"}],{duration:350,easing:"ease-out"});
+    if(blow.area)spellBloom(6,x,y,a.height*.62,740,true);
+    else{
+      enqueue({kind:"impact",x,y,t,i:1,life:300,finisher:false,color,size:a.height*(i===4?.56:.35)});
+      for(let n=0;n<12;n++)spark(x,y,t,color);
+    }
+  }
 }
 function star(radius) {
   ctx.beginPath();
@@ -710,6 +787,7 @@ function draw(t) {
     ctx.fillStyle = p.color;
     if (p.kind === "vanish") dissolve(p, u);
     else if (p.kind === "impact") impact(p, u);
+    else if (p.kind === "magic"||p.kind === "magiccast") drawMagic(p,u);
     else if (p.kind === "label") {
       const size = Math.max(15, Math.min(28, w * 0.024)) * (p.small ? 0.85 : 1);
       ctx.font = size + "px Nunito";
@@ -865,7 +943,7 @@ export function play(type,n=0){
   const name=type==="hit"?(n===0?"sword":"star"):
     type==="enemy"?(n===5?"roar":"claw"):
     type==="parry"?"parry":type==="loot"?"vanish":
-    type==="overdrive"?"surge":"coin";
+    type==="overdrive"?"surge":type==="magic"?(n===1?"parry":n===5?"surge":"star"):"coin";
   const now=ac.currentTime;
   // A fast clicker can create hundreds of overlapping sounds. Bound the load
   // and avoid a permanent wash of repeated sword swings.
@@ -878,7 +956,7 @@ export function play(type,n=0){
   }
   const source=ac.createBufferSource(), gain=ac.createGain();
   source.buffer=buf;
-  source.playbackRate.value=(type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
+  source.playbackRate.value=(type==="magic"?[.9,.72,1.25,1.12,.82,1.05][n]||1:type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
   gain.gain.value=volume*(type==="hit"?.36:type==="enemy"?.60:type==="note"?.26:.55);
   // Mira uses the generated arcane impact with a rounded water-like timbre.
   if(type==="hit"&&n===1){

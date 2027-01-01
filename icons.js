@@ -22,6 +22,12 @@ const paths = {
   sound: '<path d="M3 12h6l8-7v22l-8-7H3zM21 11q5 5 0 10m4-15q9 10 0 20"/>',
   mute: '<path d="M3 12h6l8-7v22l-8-7H3zM22 12l8 8m-8 0 8-8"/>',
   star: '<path d="M16 2l4 9 10 1-7 7 2 10-9-5-9 5 2-10-7-7 10-1z"/>',
+  flare: '<path d="M19 2q-2 7 3 11 1-3 3-4 5 7 2 14-3 7-11 7S5 25 6 18q0-5 5-10-1 6 2 8 5-5 6-14Z"/><path d="M17 17q5 5 1 11-7-1-4-7z"/>',
+  shield: '<path d="M16 3 28 8v9q0 8-12 13Q4 25 4 17V8zM16 8v16M10 15h12"/>',
+  heal: '<path d="M12 3h8v9h9v8h-9v9h-8v-9H3v-8h9z"/>',
+  spring: '<path d="M16 3Q9 11 9 17a7 7 0 0 0 14 0Q23 11 16 3ZM4 23q4 5 12 5t12-5M4 13l1-4 4 1M23 10l5-1 1 4"/>',
+  nova: '<path d="M16 1l3 11 10-5-7 9 9 6-11-2-4 11-4-11-11 2 9-6-7-9 10 5Z"/><circle cx="16" cy="16" r="3"/>',
+  surge: '<path d="m18 2-12 16h10l-2 12 13-17H17zM4 5l2 5M27 21l3 4"/>',
   close: '<path d="M7 7l18 18M25 7L7 25"/>',
 };
 export function icon(name) {

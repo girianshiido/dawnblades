@@ -57,7 +57,7 @@
         </div>
         <p id="landscapeLoading" role="status" hidden>Loading battlefield…</p>
       </div>
-      <small class="version">v3.7.2</small>
+      <small class="version">v3.8.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -143,7 +143,7 @@
             <div class="actor party-actor" data-hero="2" hidden><img src="art/h2.webp" alt="Syl" draggable="false" /><span class="party-marker" aria-hidden="true"></span></div>
           </div>
             <button id="health" data-act="foeInfo" aria-label="Enemy details">
-              <b id="monster"></b>
+              <b id="monster"><span id="monsterLabel"></span></b>
               <span class="bar"><i id="hp"></i></span>
               <small id="life"></small><small id="enemyTrait"></small>
             </button>
@@ -170,6 +170,7 @@
         </div>
         <div id="tip" role="status"></div>
       </section>
+      <section id="magicBar" aria-label="Magic spells"></section>
       <section id="deck">
         <nav></nav>
         <div id="panel"></div>

@@ -8,6 +8,8 @@ import {
   enemyHit,
   stopCast,
   strikeFx,
+  magicCastFx,
+  magicImpactFx,
   vanish,
   resetEffects,
   play,
@@ -188,6 +190,39 @@ $("nav").innerHTML = nav
     button("tab:" + i, icon(["heroes", "forge", "rebirth"][i]) + t, ""),
   )
   .join("");
+$("#magicBar").innerHTML=heroes.map(([name],i)=>
+  '<div class="magicGroup c'+i+'" id="magicHero'+i+'" hidden>'+
+  '<div class="manaLine"><b>'+name+'</b><small id="mana'+i+'"></small></div>'+
+  '<div class="spellPair">'+E.spells.flatMap((spell,id)=>spell.hero===i?[
+  '<button class="spell" id="spell'+id+'" data-act="magic:'+id+'">'+icon(spell.icon)+
+  '<span><b>'+(spell.short||spell.name)+'</b><small id="spellCost'+id+'"></small></span></button>']:[]).join("")+
+  '</div></div>').join("");
+function paintMagic(){
+  const blocked=combatBlocked()||!playing;
+  for(let i=0;i<3;i++){
+    const group=$("#magicHero"+i);
+    group.hidden=!s.levels[i];
+    if(!s.levels[i])continue;
+    const max=E.maxMP(s,i),mp=E.mana(s,i);
+    write("#mana"+i,mp+"/"+max+" MP");
+    group.style.setProperty("--mana",100*mp/max+"%");
+    group.classList.toggle("magicKO",!!s.rest[i]);
+    for(let id=i*2;id<i*2+2;id++){
+      const spell=E.spells[id],btn=$("#spell"+id),cost=E.spellCost(s,id);
+      const cd=s.spellCD[id],active=id===1?s.bulwark:id===5?s.surge:0;
+      btn.disabled=blocked||!E.spellReady(s,id);
+      btn.classList.toggle("casting",s.castSlot===id);
+      btn.classList.toggle("activeMagic",active>0);
+      btn.style.setProperty("--recharge",100*Math.max(0,1-cd/spell.cooldown)+"%");
+      write("#spellCost"+id,s.castSlot===id?"Casting":cd>0?Math.ceil(cd)+"s":cost+" MP");
+      const title=spell.name+" · "+cost+" MP · "+spell.cooldown+"s cooldown. "+spell.description;
+      btn.title=title;
+      btn.setAttribute("aria-label",title+(cd>0?" · "+Math.ceil(cd)+" seconds remaining":""));
+    }
+  }
+  $("#party").classList.toggle("wardMagic",s.bulwark>0);
+  $("#party").classList.toggle("surgeMagic",s.surge>0);
+}
 function heroesPanel() {
   return (
     '<div class="team">' +
@@ -393,6 +428,22 @@ const presentation={bossBoundaries:true,oneEncounter:true,shouldPause:()=>bossIn
 const combatBlocked=()=>bossIntro.active||!monsterReady();
 let arrival = null,
   old = -1;
+function fitEnemyName(){
+  const el=$("#monster"),label=$("#monsterLabel");
+  if(!el?.clientWidth||!el.clientHeight)return;
+  el.style.fontSize="";
+  let font=parseFloat(getComputedStyle(el).fontSize);
+  if(!font)return;
+  // Measure the actual laid-out two-line label, including the crown glyph.
+  // Never rely on character counts or hide part of a creature's name.
+  for(let tries=0;tries<40&&(label.scrollWidth>el.clientWidth||label.offsetHeight>el.clientHeight);tries++){
+    font=Math.max(7.5,font-.4);
+    el.style.fontSize=font+"px";
+    if(font===7.5)break;
+  }
+}
+new ResizeObserver(fitEnemyName).observe($("#monster"));
+document.fonts?.ready.then(fitEnemyName);
 function scene() {
   if (old !== s.kills) {
     const k = E.spirit(s),
@@ -439,21 +490,26 @@ function scene() {
     $("#pet").src = $("#spirits img").src = "art/m" + (s.bond - 1) + ".webp";
   }
   const life = E.hp(s) - s.progress;
-  const warning = !combatBlocked()&&E.canCounter(s);
+  const warning = !combatBlocked()&&E.canCounter(s),area=E.areaMagic(s);
   $("#foe").classList.toggle("warning", warning);
   $("#health").classList.toggle("warning",warning);
-  write("#monster", E.monster(s).name);
+  $("#health").classList.toggle("magicWarning",warning&&area);
+  $("#scene").classList.toggle("areaWarning",warning&&area);
+  if($("#monsterLabel").textContent!==E.monster(s).name){
+    write("#monsterLabel",E.monster(s).name);fitEnemyName();
+  }
   $("#enemyTrait").title=E.enemyTrait(s);
   $("#health").title=E.enemyTrait(s)+" · View enemy details";
   write(
     "#enemyTrait",
-    !monsterReady() ? "Loading encounter…" : warning ? (E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
+    !monsterReady() ? "Loading encounter…" : warning ? (area ? "Party magic · "+E.threat(s).toFixed(1)+"s" : E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
   );
   write("#life", rate(Math.max(0.01, life)) + " HP");
   const down = E.down(s);
   write("#verb", down ? "Rally" : "Strike");
   const guard = $("#guard");
-  guard.disabled = combatBlocked() || down || s.guardCD > 0.00001;
+  guard.disabled = combatBlocked() || down || area || s.guardCD > 0.00001;
+  guard.classList.toggle("unblockable",area&&!combatBlocked());
   guard.classList.toggle("ready", warning && !guard.disabled);
   guard.classList.toggle(
     "perfect",
@@ -461,7 +517,7 @@ function scene() {
   );
   write(
     "#guardLabel",
-    s.guardCD > 0.00001
+    area ? "Unblockable" : s.guardCD > 0.00001
       ? s.guardCD.toFixed(1) + "s"
       : warning && E.threat(s) <= E.perfectWindow
         ? "Parry!"
@@ -479,6 +535,7 @@ function scene() {
 function paint() {
   const st = E.stats(s);
   scene();
+  paintMagic();
   write("#light", fmt(s.light));
   write("#gems", fmt(s.shards));
   write("#income", "+" + rate(st.ps) + " / sec");
@@ -889,8 +946,8 @@ function help() {
     ) +
       title(
         "2 · Focus and Guard",
-        "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.60 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry.",
-      ) +
+        "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.60 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry. Purple boss spells strike all conscious heroes and cannot be blocked or parried.",
+      ) + title("Magic","Cast directly from the six spell buttons (keys 1–6). All recruited heroes recover 2.2% max MP per active second while conscious. Each spell has its own cooldown; all casts share a 1.8s lock. Aegis halves magical and physical damage, Heal restores HP, Wellspring restores allies’ MP, and Surge strengthens impacts.")+
       title(
         "3 · Switch and recover",
         "Switch leaders using the role icon on a hero portrait (or S on a keyboard). Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first boss, losing every recruited hero ends the battle. Closing or hiding the game pauses all combat and production; only existing KO timers run down. A defeated party must still load a save or accept defeat.",
@@ -919,7 +976,7 @@ function guardHit() {
   } else update();
   if (!playing || combatBlocked()) return;
   const result = E.guard(s,presentation);
-  if (!result) return;
+  if (!result||result.kind==="unblockable") return;
   if (result.kind === "perfect") {
     stopCast();
     enemyCasting = false;
@@ -960,7 +1017,25 @@ function hit() {
   paint();
 
 }
+function castSpell(id) {
+  if(entering||!playing||dialog.open||combatBlocked())return;
+  update();
+  if(!playing||combatBlocked())return;
+  const cast=E.castMagic(s,id);
+  if(!cast)return;
+  magicCastFx(cast.id,cast.duration);
+  paint();save();
+}
 function impact(hit) {
+  if(hit.magic){
+    if(!hit.fizzle){
+      magicImpactFx({...hit,damageText:"−"+rate(hit.dealt)});
+      play("magic",hit.id);
+      if(hit.loot){stopCast();enemyCasting=false;reward(hit.loot);}
+      scene();
+    }
+    return;
+  }
   const { hero, finisher, loot, dealt, counter, burst } = hit,
     manual = hit.amount !== undefined;
   if (!manual || burst) autoCasting = false;
@@ -1164,6 +1239,7 @@ async function begin(state) {
   panel();
   save();
   if (playing) paint();
+  if(s.castSlot!==6&&s.castTime>0)magicCastFx(s.castSlot,s.castTime);
   return true;
 }
 async function newRun() {
@@ -1441,6 +1517,7 @@ function act(a, i) {
           (()=>{const q=E.estimateHero(s,i,1);return q?data("Next level · "+fmt(q.cost)+" Light",(q.production>=0?"+":"")+rate(q.production)+" /s · +"+q.hp+" HP"):"";})()+
           title(["Vanguard","Support","Star magic"][i],["Absorbs damage and grants a ward.","Heals the leader and reserves.","Charges Overdrive and marks finishers."][i])+
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
+          (s.levels[i]?data("Mana",E.mana(s,i)+" / "+E.maxMP(s,i)+" MP")+E.spells.flatMap((spell,id)=>spell.hero===i?[title(spell.name+" · "+E.spellCost(s,id)+" MP · "+spell.cooldown+"s",spell.description)]:[]).join(""):"")+
           (s.levels[i]
             ? "<p>Tap a hero’s role icon to switch leaders. Reserves heal over time. KO allies cannot earn or level until they return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
@@ -1450,6 +1527,8 @@ function act(a, i) {
               button("close", "Back to Heroes")),
       );
       break;
+    case "magic":
+      return castSpell(i);
     case "leadFast":
       if (!playing||dialog.open||!E.leadWith(s,i)) return;
       play("note",s.leader);
@@ -1654,6 +1733,11 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (!playing || dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if(/^Digit[1-6]$/.test(e.code)){
+    e.preventDefault();
+    if(!e.repeat){start();castSpell(Number(e.code.slice(-1))-1);}
+    return;
+  }
   if (e.code === "KeyS") {
     e.preventDefault();
     if(!e.repeat){start();act("swap");}
@@ -1691,7 +1775,7 @@ function incoming(i, loss, blow) {
   enemyHit(i, blow);
   if (blow.ko && !E.defeated(s)) {
     autoCasting = false;
-    const name = heroes[blow.victim][0];
+    const name = blow.area?blow.hits.filter(h=>h.ko).map(h=>heroes[h.victim][0]).join(" & "):heroes[blow.victim][0];
     notice(
       name +
         " KO · " +
@@ -1700,7 +1784,7 @@ function incoming(i, loss, blow) {
           : heroes[s.leader][0] + " takes over"),
     );
   }
-  play("enemy",E.spirit(s));
+  play(blow.area?"magic":"enemy",blow.area?4:E.spirit(s));
   scene();
 }
 function advance(now) {
@@ -1741,9 +1825,9 @@ function update() {
     autoCasting = true;
     windup(E.autoAttacker(s), false, false, until * 1000);
   }
-  if (!enemyCasting && enemy <= Math.min(.9,E.warningWindow(s))) {
+  if (!enemyCasting && enemy <= (E.areaMagic(s)?E.warningWindow(s):Math.min(.9,E.warningWindow(s)))) {
     enemyCasting = true;
-    enemyCast(E.spirit(s), enemy * 1000);
+    enemyCast(E.spirit(s), enemy * 1000,E.areaMagic(s));
   }
   if (now - lastPaint >= 90) {
     paint();

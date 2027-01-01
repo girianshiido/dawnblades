@@ -97,12 +97,13 @@ export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 // Perfect guards heal the leader; this bonus replaces the old tap-record echo.
 export const parryRecovery=s=>((s.doctrine===1?.20:.12)+.02*s.gifts[2])*(island(s)===3?1.25:1);
 export const fresh = () => ({
-  v: 9,
+  v: 10,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
   boostCD: 0,
   ...vitalState(),
+  ...magicState(),
   // Combat state including attacks that have been launched but not landed.
   queuedHits: [],
   customPattern: false,
@@ -168,6 +169,41 @@ export const fresh = () => ({
   mute: false,
   calm: false,
 });
+// Six deliberately distinct, direct-access spells: two for each hero.
+// Cost is a fraction of max MP. Higher levels increase both the pool and
+// spell costs so mana remains a meaningful resource in advanced Rebirths.
+export const spells=Object.freeze([
+  Object.freeze({name:"Flare",icon:"flare",hero:0,cost:.22,cooldown:8,cast:.42,description:"A piercing fire blade. Deals 2.4 strikes + 1.2 seconds of Kael’s output."}),
+  Object.freeze({name:"Aegis",icon:"shield",hero:0,cost:.30,cooldown:14,cast:.40,description:"Halves incoming damage for 6 seconds."}),
+  Object.freeze({name:"Heal",icon:"heal",hero:1,cost:.26,cooldown:10,cast:.46,description:"Restores 35% of the leader’s max HP and 12% to conscious reserves."}),
+  Object.freeze({name:"Wellspring",short:"Spring",icon:"spring",hero:1,cost:.36,cooldown:18,cast:.55,description:"Restores 20% max MP to the other conscious heroes."}),
+  Object.freeze({name:"Nova",icon:"nova",hero:2,cost:.30,cooldown:12,cast:.55,description:"A piercing astral burst. Deals 3 strikes + 2.4 seconds of Syl’s output."}),
+  Object.freeze({name:"Surge",icon:"surge",hero:2,cost:.34,cooldown:18,cast:.48,description:"All party impacts deal 40% more damage for 8 seconds."}),
+]);
+export const spellLockTime=1.8;
+function magicState(){
+  return {manaUsed:[0,0,0],spellCD:[0,0,0,0,0,0],castSlot:6,castTime:0,spellLock:0,bulwark:0,surge:0};
+}
+export const maxMP=(s,i)=>s.levels[i]?Math.round([24,34,32][i]+(s.levels[i]-1)*[1.6,2.4,2][i]):0;
+export const mana=(s,i)=>Math.max(0,Math.floor(maxMP(s,i)-s.manaUsed[i]+1e-8));
+export const manaRate=(s,i)=>maxMP(s,i)*.022;
+export const spellCost=(s,id)=>Math.max(1,Math.ceil(maxMP(s,spells[id].hero)*spells[id].cost));
+export function spellReady(s,id){
+  const spell=spells[id];
+  return !!spell && !defeated(s) && standing(s,spell.hero)
+    && s.castSlot===6 && s.spellLock<=1e-8 && s.spellCD[id]<=1e-8
+    && mana(s,spell.hero)>=spellCost(s,id);
+}
+export function castMagic(s,id){
+  if(!spellReady(s,id))return null;
+  const spell=spells[id],cost=spellCost(s,id);
+  s.manaUsed[spell.hero]+=cost;
+  s.spellCD[id]=spell.cooldown;
+  s.spellLock=spellLockTime;
+  s.castSlot=id;
+  s.castTime=spell.cast;
+  return {id,hero:spell.hero,duration:spell.cast};
+}
 function vitalState() {
   return { wounds: [0, 0, 0], rest: [0, 0, 0], knockouts: [0, 0, 0] };
 }
@@ -267,6 +303,21 @@ export function rally(s) {
   if (i < 0) return false;
   recover(s, i, 5);
   return true;
+}
+// Every third attack by a spellcasting boss is a genuine party-wide blast.
+export const areaMagic=s=>isBoss(s)&&[11,22,27,29].includes(monster(s).id)&&s.enemyTurns%3===2;
+function woundParty(s){
+  const victim=s.leader, amount=Math.max(1,Math.round(strength(s)*.65*(island(s)===2?1.2:1)*(s.bulwark>0?.5:1)));
+  const hits=[];
+  for(let i=0;i<3;i++)if(standing(s,i)){
+    s.wounds[i]=Math.min(maxHP(s,i),s.wounds[i]+amount);
+    const ko=!health(s,i);
+    if(ko)s.rest[i]=koTime(s.knockouts[i]++);
+    hits.push({victim:i,amount,ko});
+  }
+  s.ward=false;
+  syncParty(s);
+  return {area:true,hits,victim,amount,ko:hits.some(hit=>hit.ko)};
 }
 function wound(s) {
   const victim = s.leader,
@@ -397,6 +448,10 @@ export function restore(raw) {
     s.v=9;
     if(boss)s.progress=damaged*hp(s);
   }
+  if(s.v===9){
+    Object.assign(s,magicState());
+    s.v=10;
+  }
   delete s.echo;
   delete s.camp;
   delete s.training;
@@ -406,7 +461,7 @@ export function restore(raw) {
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 9) return false;
+  if (!s || s.v !== 10) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if(k==="queuedHits") continue;
@@ -421,7 +476,7 @@ export function valid(s) {
           (n) =>
             (k === "rest"
               ? Number.isFinite(n) && n <= 480
-              : k === "wounds"
+              : ["wounds","manaUsed","spellCD"].includes(k)
                 ? Number.isFinite(n)
                 : Number.isSafeInteger(n)) && n >= 0,
         ))
@@ -447,6 +502,11 @@ export function valid(s) {
           ? v <= maxHP(s, i)
           : v < maxHP(s, i),
     ) &&
+    s.manaUsed.every((used,i)=>used<=maxMP(s,i)+1e-8) &&
+    s.spellCD.every((cd,i)=>cd<=spells[i].cooldown) &&
+    Number.isInteger(s.castSlot) && s.castSlot<=6 &&
+    (s.castSlot===6?s.castTime===0:s.castTime<=spells[s.castSlot].cast) &&
+    s.spellLock<=spellLockTime && s.bulwark<=6 && s.surge<=8 &&
     s.guardCD <= 5 &&
     s.doctrine < doctrines.length &&
     Number.isInteger(s.doctrine) &&
@@ -523,7 +583,7 @@ export function retreat(s) {
 }
 function resetEncounter(s) {
   const boostCD = s.boost > 0 ? Math.max(s.boostCD,boostLock(s)) : s.boostCD;
-  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,boostCD,stageBond:0,queuedHits:[],skillCD:0,focusCD:0,venom:0,venomHero:3,autoHero:0});
+  Object.assign(s,{progress:0,focus:0,pendingPower:0,enemyClock:0,guardCD:0,ward:false,mark:false,combo:0,charge:0,boost:0,boostCD,stageBond:0,queuedHits:[],skillCD:0,focusCD:0,venom:0,venomHero:3,autoHero:0,castSlot:6,castTime:0,bulwark:0,surge:0});
   resetFoe(s);
 }
 export const island = (s) => region(s).rule;
@@ -775,6 +835,7 @@ export const enemyKind=s=>{
 };
 const secondPhase=s=>s.progress>=hp(s)/2;
 export function enemyTrait(s) {
+  if(areaMagic(s))return "Unblockable · Party magic";
   const kind=enemyKind(s), evo=monster(s).evolution;
   const labels={regen:"Regen · 3s without hits",swift:"Quick strike",drain:"Drains Focus",
     armour:s.exposed?"Armour exposed":"Armour · Parry or finisher",
@@ -789,7 +850,7 @@ function resetFoe(s) {
   Object.assign(s,{enemyTurns:0,exposed:0,lastImpact:0,lastAttacker:3,repeats:0});
 }
 export const damageMultiplier = (s, piercing = false, hero=3) =>
-  familiarRoad(s) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
+  familiarRoad(s) * (s.surge>0?1.4:1) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
   (enemyKind(s)==="spectre" && !piercing && hero!==3 && s.lastAttacker===hero ? Math.max(.45,1-(.15+.04*monster(s).evolution)*(s.repeats+1)) : 1);
 function damage(s, amount, st, piercing = false, hero=3, presentation) {
   let loot = 0,
@@ -849,6 +910,37 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
   earn(s, loot);
   return { dealt, loot };
 }
+// Magic shares the same impact/loot pipeline as ordinary combat. A cast
+// resolves on active combat time, and can never skip a live encounter.
+function resolveMagic(s,presentation){
+  const id=s.castSlot;
+  s.castSlot=6;s.castTime=0;
+  const spell=spells[id],hero=spell.hero;
+  if(!standing(s,hero)||defeated(s))return {magic:true,id,hero,fizzle:true,loot:0,dealt:0,targets:[]};
+  const st=stats(s),result={magic:true,id,hero,dealt:0,loot:0,targets:[]};
+  if(id===0||id===4){
+    const amount=id===0?2.4*st.tap+1.2*st.each[hero]:3*st.tap+2.4*st.each[hero];
+    Object.assign(result,damage(s,amount,st,true,hero,{...presentation,oneEncounter:true}));
+  }else if(id===1){
+    s.bulwark=6;
+    result.targets=s.levels.flatMap((_,i)=>standing(s,i)?[i]:[]);
+  }else if(id===2){
+    for(let i=0;i<3;i++)if(standing(s,i)){
+      const recover=Math.min(s.wounds[i],Math.ceil(maxHP(s,i)*(i===s.leader?.35:.12)));
+      s.wounds[i]=Math.max(0,s.wounds[i]-recover);
+      result.targets.push(i);
+    }
+  }else if(id===3){
+    for(let i=0;i<3;i++)if(i!==hero&&standing(s,i)){
+      s.manaUsed[i]=Math.max(0,s.manaUsed[i]-maxMP(s,i)*.20);
+      result.targets.push(i);
+    }
+  }else if(id===5){
+    s.surge=8;
+    result.targets=s.levels.flatMap((_,i)=>standing(s,i)?[i]:[]);
+  }
+  return result;
+}
 function earn(s, amount) {
   s.light = cap(s.light + amount);
   s.run = cap(s.run + amount);
@@ -866,10 +958,11 @@ export const guardCooldown = (s) => (s.doctrine === 1 ? 3 : 4);
 export const incomingDamage = (s) =>
   Math.max(
     1,
-    Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)),
+    Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)*(s.bulwark>0?.5:1)),
   );
 export function guard(s,presentation) {
   if (down(s) || s.guardCD > 1e-8) return null;
+  if(areaMagic(s))return {kind:"unblockable"};
   s.guardCD = guardCooldown(s);
   if (!canCounter(s)) return { kind: "early" };
   const perfect = threat(s) <= perfectWindow;
@@ -1070,6 +1163,9 @@ export function tick(s, dt, onImpact, onEnemy, offline = false, presentation) {
       s.rest[1] || Infinity,
       s.rest[2] || Infinity,
       s.queuedHits[0]?.remaining??Infinity,
+      s.castSlot!==6?s.castTime:Infinity,
+      s.bulwark||Infinity,
+      s.surge||Infinity,
       s.venom||Infinity,
       s.exposed||Infinity,
       enemyKind(s)==="regen" && s.lastImpact<3 ? 3-s.lastImpact : Infinity,
@@ -1078,9 +1174,11 @@ export function tick(s, dt, onImpact, onEnemy, offline = false, presentation) {
     if(enemyKind(s)==="regen" && s.lastImpact>=3)
       s.progress=Math.max(0,s.progress-hp(s)*(.012+.006*monster(s).evolution)*step);
     s.lastImpact=Math.min(10,s.lastImpact+step);
-    for(const k of ["skillCD","focusCD","exposed","venom"]) {
+    for(const k of ["skillCD","focusCD","exposed","venom","castTime","spellLock","bulwark","surge"]) {
       s[k]=Math.max(0,s[k]-step);if(s[k]<epsilon)s[k]=0;
     }
+    for(let i=0;i<6;i++)s.spellCD[i]=Math.max(0,s.spellCD[i]-step);
+    for(let i=0;i<3;i++)if(standing(s,i))s.manaUsed[i]=Math.max(0,s.manaUsed[i]-manaRate(s,i)*step);
     for(const h of s.queuedHits) h.remaining=Math.max(0,h.remaining-step);
     if (s.boost === 0) s.peak = Math.max(s.peak, st.ps);
     earn(s, st.ps * step);
@@ -1119,13 +1217,18 @@ export function tick(s, dt, onImpact, onEnemy, offline = false, presentation) {
       );
       s.focus -= loss;
       s.enemyClock = 0;
-      const blow = wound(s);
+      const blow = areaMagic(s)?woundParty(s):wound(s);
       s.enemyTurns++;
       if(enemyKind(s)==="phoenix" && s.progress>=hp(s)/2) s.enemyClock=.65;
       if(enemyKind(s)==="venom") {s.venom=4+monster(s).evolution;s.venomHero=blow.victim;}
       if(enemyKind(s)==="astral"&&!s.boost) s.charge=Math.max(0,s.charge-(12+4*monster(s).evolution));
       onEnemy?.(spirit(s), loss, blow);
       if (defeated(s)) break;
+    }
+    if(!suspended&&!defeated(s)&&s.castSlot!==6&&s.castTime<=epsilon){
+      const magic=resolveMagic(s,presentation);
+      loot+=magic.loot;onImpact?.(magic);
+      suspended=!!presentation?.shouldPause?.();
     }
     while(!suspended && s.queuedHits.length && s.queuedHits[0].remaining<=epsilon && !defeated(s)) {
       const queued=s.queuedHits.shift();
@@ -1152,6 +1255,7 @@ export function rebirth(s) {
     ...s,
     shards,
     ...vitalState(),
+    ...magicState(),
     pendingLevels: [0, 0, 0],
     xp:[0,0,0],runRecord:0,retreats:0,boostCD:0,
     queuedHits:[],autoHero:0,skillCD:0,focusCD:0,enemyTurns:0,exposed:0,lastImpact:0,lastAttacker:3,repeats:0,venom:0,venomHero:3,
