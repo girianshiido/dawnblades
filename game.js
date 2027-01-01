@@ -197,17 +197,17 @@ function heroesPanel() {
           '<article class="card c' +
           i +
           '">' +
-          '<button class="portrait" data-act="hero:' +
+          '<div class="portrait"><button class="portraitInfo" data-act="hero:' +
           i +
           '" aria-label="' +
           name +
           ' details"><img src="art/face' +
           i +
-          '.webp" alt=""><span>' +
-          icon(i === s.leader ? "wing" : "star") +
-          '</span><b id="vital' +
+          '.webp" alt=""><b id="vital' +
           i +
           '" class="vital"></b><small id="xpBadge'+i+'" class="xpBadge"></small></button>' +
+          '<button class="leaderBadge" data-act="leadFast:'+i+'" aria-label="Lead with '+name+'" title="Lead with '+name+'">'+
+          icon(i === s.leader ? "wing" : "star")+'</button></div>' +
           '<div class="details"><b>' +
           name +
           '<small id="level' +
@@ -392,8 +392,7 @@ const bossIntro=makeBossIntro();
 const presentation={bossBoundaries:true,oneEncounter:true,shouldPause:()=>bossIntro.active||!monsterReady()};
 const combatBlocked=()=>bossIntro.active||!monsterReady();
 let arrival = null,
-  old = -1,
-  lead = -1;
+  old = -1;
 function scene() {
   if (old !== s.kills) {
     const k = E.spirit(s),
@@ -431,7 +430,6 @@ function scene() {
   $("#bossWarning").hidden=!bossIntro.active;
   $("#scene").style.setProperty("--intro-progress",bossIntro.progress);
   $("#health").classList.toggle("loading",!monsterReady());
-  lead = s.leader;
   setParty(s.levels, s.rest, s.leader);
   $("#spirits").hidden = s.record < E.stageSize;
   $("#spirits").classList.toggle("badge", !s.bond);
@@ -451,13 +449,8 @@ function scene() {
     "#enemyTrait",
     !monsterReady() ? "Loading encounter…" : warning ? (E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
   );
-  write(
-    "#frontName",
-    heroes[s.leader][0] + " · Leader" + (s.ward ? " · Ward" : ""),
-  );
   write("#life", rate(Math.max(0.01, life)) + " HP");
-  const down = E.down(s),
-    swap = healthy() > 1;
+  const down = E.down(s);
   write("#verb", down ? "Rally" : "Strike");
   const guard = $("#guard");
   guard.disabled = combatBlocked() || down || s.guardCD > 0.00001;
@@ -478,33 +471,6 @@ function scene() {
     100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
   $("#strike").disabled = combatBlocked();
   $("#strike").classList.toggle("rally", down);
-  $("#focusHud").disabled = !swap;
-  $("#focusHud").title = swap
-    ? "Switch leader · Reserves recover " +
-      rate(E.reserveRate(s) * 100) +
-      "% HP per second"
-    : "";
-  $("#focusHud").classList.toggle(
-    "danger",
-    E.health(s, lead) <= E.maxHP(s, lead) * 0.3,
-  );
-  write(
-    "#focusName",
-    down
-      ? "KO · " + clock(s.rest[E.firstBack(s)])
-      : "♥ " + hpText(lead) + (s.ward?" ◆":"") + (swap ? " ↻" : ""),
-  );
-  $("#focusHud").ariaLabel = down
-    ? "Knocked out"
-    : heroes[lead][0] +
-      " " +
-      hpText(lead) +
-      " HP. Focus " +
-      Math.floor(s.focus * 100) +
-      "%." +
-      (swap ? " Switch leader." : "");
-
-  $("#focus").style.width = s.focus * 100 + "%";
   $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
   $("#health").ariaLabel =
     E.monster(s).name + ", " + rate(life) + " HP left. "+E.enemyTrait(s)+
@@ -577,12 +543,19 @@ function paint() {
       const resting = s.wounds[i] > 0 && i !== s.leader && !s.rest[i];
       card.classList.toggle("knocked", !!s.rest[i]);
       card.classList.toggle("resting", resting);
-      const mark = card.querySelector(".portrait span"),
-        badge = i === s.leader ? "wing" : "star";
+      const mark = card.querySelector(".leaderBadge"),
+        leader = i === s.leader,
+        badge = leader ? "wing" : "star";
       if (mark.dataset.badge !== badge) {
         mark.innerHTML = icon(badge);
         mark.dataset.badge = badge;
       }
+      mark.disabled = leader || !E.standing(s,i);
+      mark.setAttribute("aria-label",leader?name+" · Leader":"Lead with "+name);
+      mark.title=leader?name+" · Leader":s.rest[i]?name+" is recovering":"Lead with "+name;
+      mark.classList.toggle("current",leader);
+      mark.classList.toggle("warded",leader&&s.ward);
+      vital.classList.toggle("danger",E.standing(s,i)&&E.health(s,i)<=E.maxHP(s,i)*.3);
       write(
         "#vital" + i,
         s.rest[i]
@@ -920,7 +893,7 @@ function help() {
       ) +
       title(
         "3 · Switch and recover",
-        "Switch leaders using the Focus display. Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first boss, losing every recruited hero ends the battle. Closing or hiding the game pauses all combat and production; only existing KO timers run down. A defeated party must still load a save or accept defeat.",
+        "Switch leaders using the role icon on a hero portrait (or S on a keyboard). Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first boss, losing every recruited hero ends the battle. Closing or hiding the game pauses all combat and production; only existing KO timers run down. A defeated party must still load a save or accept defeat.",
       ) +
       title("4 · Recover after defeat","After Game Over, load a save or Accept Defeat. Lose 25% of current Light and return eight encounters with full HP. Keep levels, experience, upgrades and scales. Combat resumes normally. Repeated battles earn Light and XP, without duplicate Boss seals. Every mastery rank adds 4% HP and output.")+
       title(
@@ -1181,7 +1154,6 @@ async function begin(state) {
   tab = 0;
   qty = 1;
   taps = [];
-  lead = -1;
   resetCombat();
   playing = true;
   $("#scene").append($("#appActions"), $("#tip"));
@@ -1470,13 +1442,17 @@ function act(a, i) {
           title(["Vanguard","Support","Star magic"][i],["Absorbs damage and grants a ward.","Heals the leader and reserves.","Charges Overdrive and marks finishers."][i])+
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
           (s.levels[i]
-            ? "<p>Tap the Focus bar to switch leaders. Reserves heal over time. KO allies cannot earn or level until they return at full HP.</p>" +
+            ? "<p>Tap a hero’s role icon to switch leaders. Reserves heal over time. KO allies cannot earn or level until they return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
             : "<p>Hire " +
               heroes[i][0] +
               " from Heroes to unlock this technique and add them to your formation.</p>" +
               button("close", "Back to Heroes")),
       );
+      break;
+    case "leadFast":
+      if (!playing||dialog.open||!E.leadWith(s,i)) return;
+      play("note",s.leader);
       break;
     case "swap":
       if (E.swap(s)) {
@@ -1678,6 +1654,11 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (!playing || dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.code === "KeyS") {
+    e.preventDefault();
+    if(!e.repeat){start();act("swap");}
+    return;
+  }
   if (e.code === "KeyG") {
       e.preventDefault();
     if (!e.repeat) {
@@ -1767,7 +1748,7 @@ function update() {
   if (now - lastPaint >= 90) {
     paint();
     lastPaint = now;
-  } else $("#focus").style.width = s.focus * 100 + "%";
+  }
   if (now - lastSave > 3000) save();
 }
 // A game gesture must never magnify the interface. Preserve ordinary

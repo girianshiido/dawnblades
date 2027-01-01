@@ -607,13 +607,14 @@ nav .badge:after {
   clip-path: polygon(0 0, 100% 0, 84% 100%, 0 100%);
   background: var(--ring);
 }
+.portraitInfo {position:absolute;inset:0;width:100%;height:100%;display:block;}
 .portrait img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   clip-path: polygon(0 0, 98% 0, 82% 100%, 0 100%);
 }
-.portrait span {
+.portrait .leaderBadge {
   position: absolute;
   left: 6px;
   bottom: 6px;
@@ -1058,7 +1059,7 @@ dialog::backdrop {
     clip-path: none;
     object-position: center 38%;
   }
-  .portrait span {
+  .portrait .leaderBadge {
     font-size: 10px;
     left: 4px;
     bottom: 3px;
@@ -1262,7 +1263,7 @@ dialog::backdrop {
     font-size: 12px;
     min-height: 26px;
   }
-  .portrait span {
+  .portrait .leaderBadge {
     font-size: 9px;
   }
   #tip {
@@ -1543,7 +1544,7 @@ dialog::backdrop {
 .card.locked .portrait img {
   filter: saturate(0.38) brightness(0.77);
 }
-.card.locked .portrait span {
+.card.locked .portrait .leaderBadge {
   display: none;
 }
 .card.locked .details small {
@@ -3252,4 +3253,19 @@ nav button{min-width:16%;}
 @media(prefers-reduced-motion:reduce){#ground #foe[data-detailed="true"]::after{animation:none;}}
 #ground #foe[data-detailed="true"].warning #mob{
   filter:hue-rotate(var(--hue,0deg)) saturate(var(--saturation,1)) drop-shadow(0 0 7px #ff9a41) brightness(1.13);
+}
+
+/* The leader controls occupy the former portrait badge; no floating HUD. */
+.portrait .leaderBadge {
+  display:grid;place-items:center;min-width:26px;min-height:26px;z-index:2;
+  transition:filter .15s,background-color .15s;
+}
+.portrait .leaderBadge:disabled {cursor:default;filter:none;}
+.portrait .leaderBadge.current {border-color:#ffe8a6;background:#152845f5;}
+.portrait .leaderBadge.warded {box-shadow:0 0 6px 2px #a0f4e299;}
+.portrait .leaderBadge:disabled:not(.current) {opacity:.5;}
+.card.locked .portrait .leaderBadge {display:none;}
+.vital.danger {background:#7c293bee;color:#ffe4ce;}
+@media (max-aspect-ratio:13/10) {
+  .portrait .leaderBadge {min-width:24px;min-height:24px;}
 }
