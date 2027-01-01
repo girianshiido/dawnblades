@@ -3382,3 +3382,14 @@ main {
   background:linear-gradient(135deg,#fff3bf,#cb853a,#ffe696);
   clip-path:polygon(0 22%,25% 44%,50% 0,75% 44%,100% 22%,82% 86%,18% 86%);
 }
+
+/* The small superscript is the two spells' shared level-derived rank. */
+.manaLine .magicRank{
+  color:#ffe0a2;font-size:.73em;line-height:1;vertical-align:super;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;
+}
+.manaLine b{min-width:0;white-space:nowrap;}
+@media (max-width:350px) and (orientation:portrait){
+  .manaLine{gap:1px;}
+  .manaLine .magicRank{font-size:.68em;}
+}

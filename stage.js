@@ -4,6 +4,7 @@ import {bossAtlasInfo,detailedBoss,bossAtlasSource,atlasGrid} from "./boss-art.j
 import {heroFrame,heroTrajectory} from "./combat-presentation.js";
 import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
+import {spellColors,drawSpellEffect} from "./spell-effects.js";
 const $ = (q) => document.querySelector(q);
 const canvas = $("#effects"),
   ctx = canvas.getContext("2d"),
@@ -484,65 +485,36 @@ export function strikeFx(i, text, finisher, manual) {
 }
 // Each spell has a different visual language. The charging seal is tied
 // to the actual active-time cast; the impact is emitted only when it lands.
-const spellColors=["#ff9850","#ffda83","#70f7ab","#73eaff","#d79bff","#b5a2ff","#f27bff"];
-export function magicCastFx(id,duration){
+export function magicCastFx(id,duration,rank=1){
   const hero=Math.floor(id/2),actor=actors[hero];
   if(calm||!actor||actor.hidden||actor.classList.contains("ko"))return;
-  const r=relativeRect(actor),x=r.left+r.width*.5,y=r.top+r.height*.66,t=performance.now();
-  enqueue({kind:"magiccast",id,x,y,t,life:Math.max(90,duration*1000),color:spellColors[id],size:Math.max(20,r.height*.42)});
-  actor.querySelector("img").animate([{filter:"brightness(1)"},{filter:"brightness(1.7) drop-shadow(0 0 7px "+spellColors[id]+")",offset:.65},{filter:"brightness(1)"}],{duration:Math.max(120,duration*1000),easing:"ease-in-out"});
+  const r=relativeRect(actor),x=r.left+r.width*.5,y=r.top+r.height*.56,t=performance.now();
+  const life=Math.max(90,duration*1000),scale=1+Math.min(.3,(rank-1)*.025);
+  enqueue({kind:"magiccast",id,x,y,t,life,color:spellColors[id],size:Math.max(28,r.height*.65)*scale});
+  if(id===0||id===4){
+    const c=center();
+    enqueue({kind:"magictravel",id,x:c.x,y:c.y,sx:x,sy:y-r.height*.12,t:t+life*.48,life:life*.52,color:spellColors[id],size:Math.max(18,r.height*.24)*scale});
+  }
+  actor.querySelector("img").animate([{filter:"brightness(1)"},{filter:"brightness(1.7) drop-shadow(0 0 12px "+spellColors[id]+")",offset:.65},{filter:"brightness(1)"}],{duration:Math.max(120,life),easing:"ease-in-out"});
 }
-function spellBloom(id,x,y,size,life=720,enemy=false){
-  const t=performance.now(),color=spellColors[id];
-  enqueue({kind:"magic",id,x,y,size:Math.max(14,size),t,life,color,enemy});
-  for(let n=0;n<9;n++)spark(x,y,t,color,1.15);
+function spellBloom(id,x,y,size,life=950,enemy=false,rank=1,extent={}){
+  const t=performance.now(),color=spellColors[id],scale=1+Math.min(.3,(rank-1)*.025);
+  enqueue({kind:"magic",id,x,y,size:Math.max(24,size)*scale,t,life,color,enemy,...extent});
 }
 export function magicImpactFx(hit){
   if(hit.fizzle)return;
-  const id=hit.id;
+  const id=hit.id,rank=hit.rank||1;
   if(id===0||id===4){
     const c=center();
-    // Ordinary contact/recoil remains visible, followed by the unique burst.
     strikeFx(hit.hero,hit.damageText||"−"+hit.dealt,true,true);
-    if(!calm)spellBloom(id,c.x,c.y,Math.max(24,Math.min(c.r.width*.8,c.r.height*.85)),780);
+    if(!calm)spellBloom(id,c.x,c.y,Math.min(h*.29,w*.26,Math.max(c.r.width*.65,c.r.height*.65,45)),1050,false,rank);
   }else if(!calm){
-    for(const i of hit.targets){
-      const a=relativeRect(actors[i]);
-      spellBloom(id,a.left+a.width*.55,a.top+a.height*.55,a.height*.52,850);
-    }
-  }
-}
-function drawMagic(p,u){
-  const a=p.size,fade=p.kind==="magiccast"?Math.sin(Math.PI*Math.min(.97,u))*.8+.15:(1-u)**.9;
-  ctx.globalAlpha=fade;ctx.globalCompositeOperation="lighter";
-  ctx.strokeStyle=p.color;ctx.fillStyle=p.color;ctx.lineWidth=Math.max(1,a*.032);
-  const glow=ctx.createRadialGradient(0,0,0,0,0,a*1.12);
-  glow.addColorStop(0,p.color+"95");glow.addColorStop(.42,p.color+"44");glow.addColorStop(1,p.color+"00");
-  ctx.fillStyle=glow;ctx.fillRect(-a*1.2,-a*1.2,a*2.4,a*2.4);
-  const ring=(r,flat=1)=>{ctx.beginPath();ctx.ellipse(0,0,r,r*flat,0,0,tau);ctx.stroke();};
-  const rays=(n,r,inner)=>{for(let k=0;k<n;k++){ctx.save();ctx.rotate(k*tau/n+u*.7);ctx.beginPath();ctx.moveTo(inner,0);ctx.lineTo(r,0);ctx.stroke();ctx.restore();}};
-  if(p.kind==="magiccast"){
-    ctx.rotate(u*tau*.42);let r=a*(.60+.30*u);ring(r,.75);ring(r*.79,.75);rays(8,r*1.1,r*.87);ctx.fillStyle="#fff";star(a*.12);
-  }else if(p.id===0){
-    // Expanding flame blade with two curved, tapered trails.
-    ctx.rotate(-.8+u*.45);
-    for(let k=0;k<2;k++){const r=a*(.5+.65*ease(u));ctx.beginPath();ctx.moveTo(-r*.96,r*.25);ctx.quadraticCurveTo(-r*.2,-r*.78,r,r*-.32);ctx.quadraticCurveTo(-r*.05,-r*.36,-r*.96,r*.25);ctx.closePath();ctx.fillStyle=k?"#fff1c1":p.color;ctx.fill();ctx.scale(.72,.72);ctx.rotate(.55);}
-  }else if(p.id===1){
-    const r=a*(.65+.32*ease(u));ring(r);ring(r*.86);
-    ctx.beginPath();for(let k=0;k<=6;k++){let q=k*tau/6-Math.PI/2;ctx.lineTo(Math.cos(q)*r,Math.sin(q)*r);}ctx.stroke();ctx.fillStyle="#fff2b0";star(r*.23);
-  }else if(p.id===2||p.id===3){
-    let r=a*(.65+.4*ease(u));
-    ctx.lineWidth=Math.max(1,a*.04);ctx.save();ctx.translate(0,a*.48);ring(r,.26);ring(r*.75,.25);ctx.restore();
-    for(let k=0;k<6;k++){const q=k*tau/6+u*3;ctx.save();ctx.translate(Math.cos(q)*r*.62,Math.sin(q)*r*.31-a*u*.75);ctx.fillStyle=p.color;
-      if(p.id===2){ctx.fillRect(-a*.065,-a*.19,a*.13,a*.38);ctx.fillRect(-a*.19,-a*.065,a*.38,a*.13);}
-      else{ctx.beginPath();ctx.moveTo(0,-a*.18);ctx.quadraticCurveTo(a*.24,a*.12,0,a*.16);ctx.quadraticCurveTo(-a*.24,a*.12,0,-a*.18);ctx.fill();}
-      ctx.restore();}
-  }else if(p.id===4||p.id===6){
-    const r=a*(.28+ease(u)*1.05);ring(r);ring(r*.68);rays(p.id===6?12:8,r*1.24,r*.72);
-    ctx.rotate(u*1.2);ctx.fillStyle="#fff";star(a*.32*(1-u)+a*.06);
-  }else{
-    ctx.rotate(u*.8);const r=a*(.58+.42*ease(u));ring(r,.7);rays(6,r,r*.44);
-    for(let k=0;k<3;k++){ctx.rotate(tau/3);ctx.beginPath();ctx.moveTo(-r*.3,-r*.55);ctx.lineTo(r*.17,-r*.2);ctx.lineTo(-r*.05,0);ctx.lineTo(r*.35,r*.45);ctx.stroke();}
+    const rects=hit.targets.map(i=>relativeRect(actors[i]));
+    if(id===1&&rects.length){
+      const left=Math.min(...rects.map(r=>r.left)),right=Math.max(...rects.map(r=>r.right)),top=Math.min(...rects.map(r=>r.top)),bottom=Math.max(...rects.map(r=>r.bottom));
+      const rx=(right-left)*.57,ry=(bottom-top)*.67;
+      spellBloom(id,(left+right)/2,(top+bottom)/2,Math.max(rx,ry),1250,false,rank,{rx,ry});
+    }else for(const a of rects)spellBloom(id,a.left+a.width*.55,a.top+a.height*.5,a.height*.72,1100,false,rank);
   }
 }
 const enemyColors = [
@@ -614,7 +586,7 @@ export function enemyHit(i, blow) {
     endAttack(victim);
     const push=i===4?-.15:-.08;
     actor.animate([{transform:"none"},{transform:"translateX("+push*a.width+"px) rotate(-5deg)",filter:"brightness(1.7)",offset:.18},{transform:"none"}],{duration:350,easing:"ease-out"});
-    if(blow.area)spellBloom(6,x,y,a.height*.62,740,true);
+    if(blow.area)spellBloom(6,x,y,a.height*.78,1000,true);
     else{
       enqueue({kind:"impact",x,y,t,i:1,life:300,finisher:false,color,size:a.height*(i===4?.56:.35)});
       for(let n=0;n<12;n++)spark(x,y,t,color);
@@ -787,7 +759,7 @@ function draw(t) {
     ctx.fillStyle = p.color;
     if (p.kind === "vanish") dissolve(p, u);
     else if (p.kind === "impact") impact(p, u);
-    else if (p.kind === "magic"||p.kind === "magiccast") drawMagic(p,u);
+    else if (p.kind === "magic"||p.kind === "magiccast"||p.kind==="magictravel") drawSpellEffect(ctx,p,u);
     else if (p.kind === "label") {
       const size = Math.max(15, Math.min(28, w * 0.024)) * (p.small ? 0.85 : 1);
       ctx.font = size + "px Nunito";
@@ -859,8 +831,8 @@ function draw(t) {
 }
 // Original generated recordings. Audio never enters combat calculations.
 const music=$("#theme"), tracks={title:"title",journey:"journey",battle:"battle",rebirth:"rebirth"};
-const cues=["sword","star","claw","parry","vanish","coin","surge","roar"];
-const buffers=new Map(), pendingAudio=new Map(), voices=new Set();
+const cues=["parry","sword","star","claw","vanish","coin","surge","roar"];
+const buffers=new Map(), pendingAudio=new Map(), voices=new Set(),voiceMix=new Map();
 let audioEnabled=false,musicLevel=0,wanted="title",current="title",trackTimer,fadeTimer;
 let battleStarted=null,battleWarm=false;
 music.addEventListener("playing",()=>{if(current==="battle"&&battleStarted===null)battleStarted=performance.now();});
@@ -913,7 +885,7 @@ function getBuffer(name){
   if(!ac)return Promise.resolve(null);
   if(!pendingAudio.has(name)){
     const ctx=ac;
-    pendingAudio.set(name,fetch("audio/"+name+".mp3").then(r=>{
+    pendingAudio.set(name,fetch("audio/"+name+(name==="parry"?".wav":".mp3")).then(r=>{
       if(!r.ok)throw Error("Missing audio");return r.arrayBuffer();
     }).then(b=>ctx.decodeAudioData(b)).then(b=>{buffers.set(name,b);return b;})
       .catch(()=>null).finally(()=>pendingAudio.delete(name)));
@@ -932,7 +904,8 @@ export function configure(s,active){
   if(!volume)for(const voice of voices){try{voice.stop();}catch{}}
   if(active&&volume){
     try{
-      ac??=new AudioContext();
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      ac??=new Audio({latencyHint:"interactive"});
       if(ac.state==="suspended")ac.resume().catch(()=>{});
       cues.forEach(getBuffer);
     }catch{}
@@ -948,22 +921,27 @@ export function play(type,n=0){
   // A fast clicker can create hundreds of overlapping sounds. Bound the load
   // and avoid a permanent wash of repeated sword swings.
   if((type==="hit"||type==="note")&&now-lastCue<.075)return;
-  if(type==="hit"||type==="note")lastCue=now;
+  if(type==="hit"||type==="note"||type==="parry")lastCue=now;
   const buf=buffers.get(name);if(!buf){getBuffer(name);return;}
+  if(type==="parry"){
+    for(const {kind,gain} of voiceMix.values())if(kind==="hit"||kind==="note"){
+      gain.gain.setTargetAtTime(gain.gain.value*.12,now,.007);
+    }
+  }
   if(voices.size>=6){
     if(type==="hit"||type==="note")return;
-    try{voices.values().next().value.stop();}catch{}
+    try{const ordinary=[...voiceMix].find(([,v])=>v.kind==="hit"||v.kind==="note");(ordinary?.[0]||voices.values().next().value).stop();}catch{}
   }
   const source=ac.createBufferSource(), gain=ac.createGain();
   source.buffer=buf;
-  source.playbackRate.value=(type==="magic"?[.9,.72,1.25,1.12,.82,1.05][n]||1:type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
-  gain.gain.value=volume*(type==="hit"?.36:type==="enemy"?.60:type==="note"?.26:.55);
+  source.playbackRate.value=type==="parry"?1:(type==="magic"?[.9,.72,1.25,1.12,.82,1.05][n]||1:type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
+  gain.gain.value=volume*(type==="hit"?.36:type==="enemy"?.60:type==="note"?.26:type==="parry"?.82:.55);
   // Mira uses the generated arcane impact with a rounded water-like timbre.
   if(type==="hit"&&n===1){
     const filter=ac.createBiquadFilter();filter.type="lowpass";filter.frequency.value=1850;
     source.connect(filter);filter.connect(gain);
   }else source.connect(gain);
-  gain.connect(ac.destination);voices.add(source);
-  source.onended=()=>{voices.delete(source);source.disconnect();gain.disconnect();};
-  source.start();
+  gain.connect(ac.destination);voices.add(source);voiceMix.set(source,{kind:type,gain});
+  source.onended=()=>{voices.delete(source);voiceMix.delete(source);source.disconnect();gain.disconnect();};
+  source.start(0);
 }

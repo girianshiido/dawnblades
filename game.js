@@ -192,7 +192,7 @@ $("nav").innerHTML = nav
   .join("");
 $("#magicBar").innerHTML=heroes.map(([name],i)=>
   '<div class="magicGroup c'+i+'" id="magicHero'+i+'" hidden>'+
-  '<div class="manaLine"><b>'+name+'</b><small id="mana'+i+'"></small></div>'+
+  '<div class="manaLine"><b>'+name+' <sup class="magicRank" id="magicRank'+i+'"></sup></b><small id="mana'+i+'"></small></div>'+
   '<div class="spellPair">'+E.spells.flatMap((spell,id)=>spell.hero===i?[
   '<button class="spell" id="spell'+id+'" data-act="magic:'+id+'">'+icon(spell.icon)+
   '<span><b>'+(spell.short||spell.name)+'</b><small id="spellCost'+id+'"></small></span></button>']:[]).join("")+
@@ -205,6 +205,9 @@ function paintMagic(){
     if(!s.levels[i])continue;
     const max=E.maxMP(s,i),mp=E.mana(s,i);
     write("#mana"+i,mp+"/"+max+" MP");
+    const rank=E.magicRank(s,i),next=E.nextMagicLevel(s,i);
+    write("#magicRank"+i,rank);
+    $("#magicRank"+i).title="Magic rank "+rank+(next?" · Next at level "+next:" · Maximum");
     group.style.setProperty("--mana",100*mp/max+"%");
     group.classList.toggle("magicKO",!!s.rest[i]);
     for(let id=i*2;id<i*2+2;id++){
@@ -215,7 +218,7 @@ function paintMagic(){
       btn.classList.toggle("activeMagic",active>0);
       btn.style.setProperty("--recharge",100*Math.max(0,1-cd/spell.cooldown)+"%");
       write("#spellCost"+id,s.castSlot===id?"Casting":cd>0?Math.ceil(cd)+"s":cost+" MP");
-      const title=spell.name+" · "+cost+" MP · "+spell.cooldown+"s cooldown. "+spell.description;
+      const title=spell.name+" · "+cost+" MP · "+spell.cooldown+"s cooldown · Rank "+rank+". "+E.spellDescription(s,id);
       btn.title=title;
       btn.setAttribute("aria-label",title+(cd>0?" · "+Math.ceil(cd)+" seconds remaining":""));
     }
@@ -947,7 +950,7 @@ function help() {
       title(
         "2 · Focus and Guard",
         "Strike to charge Focus. Guard (G) during an incoming warning to halve the next hit. In the last 0.60 seconds, Guard becomes a perfect parry: cancel the blow, heal the leader and retaliate. An early Guard wastes its cooldown. Ordinary strikes cannot parry. Purple boss spells strike all conscious heroes and cannot be blocked or parried.",
-      ) + title("Magic","Cast directly from the six spell buttons (keys 1–6). All recruited heroes recover 2.2% max MP per active second while conscious. Each spell has its own cooldown; all casts share a 1.8s lock. Aegis halves magical and physical damage, Heal restores HP, Wellspring restores allies’ MP, and Surge strengthens impacts.")+
+      ) + title("Magic","Cast directly from the six spell buttons (keys 1–6). All recruited heroes recover 2.2% max MP per active second while conscious. Magic ranks rise with hero level: damage, protection, healing, mana recovery and support duration improve. Each spell has its own cooldown; all casts share a 1.8s lock. Aegis reduces magical and physical damage, Heal restores HP, Wellspring restores allies’ MP, and Surge strengthens impacts.")+
       title(
         "3 · Switch and recover",
         "Switch leaders using the role icon on a hero portrait (or S on a keyboard). Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first boss, losing every recruited hero ends the battle. Closing or hiding the game pauses all combat and production; only existing KO timers run down. A defeated party must still load a save or accept defeat.",
@@ -978,6 +981,8 @@ function guardHit() {
   const result = E.guard(s,presentation);
   if (!result||result.kind==="unblockable") return;
   if (result.kind === "perfect") {
+    // Play the dedicated transient before any canvas, animation or DOM work.
+    play("parry",result.hero);
     stopCast();
     enemyCasting = false;
     impact(result);
@@ -1023,7 +1028,7 @@ function castSpell(id) {
   if(!playing||combatBlocked())return;
   const cast=E.castMagic(s,id);
   if(!cast)return;
-  magicCastFx(cast.id,cast.duration);
+  magicCastFx(cast.id,cast.duration,cast.rank);
   paint();save();
 }
 function impact(hit) {
@@ -1045,8 +1050,7 @@ function impact(hit) {
     !!(finisher || counter || burst),
     manual,
   );
-  play("hit", hero);
-  if (counter) play("parry",hero);
+  if (!counter) play("hit", hero);
   if (loot) {
     stopCast();
     enemyCasting = false;
@@ -1239,7 +1243,7 @@ async function begin(state) {
   panel();
   save();
   if (playing) paint();
-  if(s.castSlot!==6&&s.castTime>0)magicCastFx(s.castSlot,s.castTime);
+  if(s.castSlot!==6&&s.castTime>0)magicCastFx(s.castSlot,s.castTime,E.magicRank(s,E.spells[s.castSlot].hero));
   return true;
 }
 async function newRun() {
@@ -1517,7 +1521,7 @@ function act(a, i) {
           (()=>{const q=E.estimateHero(s,i,1);return q?data("Next level · "+fmt(q.cost)+" Light",(q.production>=0?"+":"")+rate(q.production)+" /s · +"+q.hp+" HP"):"";})()+
           title(["Vanguard","Support","Star magic"][i],["Absorbs damage and grants a ward.","Heals the leader and reserves.","Charges Overdrive and marks finishers."][i])+
           title(E.arts[i][0] + " · Third strike", E.arts[i][1]) +
-          (s.levels[i]?data("Mana",E.mana(s,i)+" / "+E.maxMP(s,i)+" MP")+E.spells.flatMap((spell,id)=>spell.hero===i?[title(spell.name+" · "+E.spellCost(s,id)+" MP · "+spell.cooldown+"s",spell.description)]:[]).join(""):"")+
+          (s.levels[i]?data("Mana",E.mana(s,i)+" / "+E.maxMP(s,i)+" MP")+data("Magic rank",E.magicRank(s,i)+(E.nextMagicLevel(s,i)?" · Next at Lv. "+E.nextMagicLevel(s,i):" · MAX"))+E.spells.flatMap((spell,id)=>spell.hero===i?[title(spell.name+" · "+E.spellCost(s,id)+" MP · "+spell.cooldown+"s",E.spellDescription(s,id))]:[]).join(""):"")+
           (s.levels[i]
             ? "<p>Tap a hero’s role icon to switch leaders. Reserves heal over time. KO allies cannot earn or level until they return at full HP.</p>" +
               gold("lead:" + i, "Lead with " + heroes[i][0])
@@ -1722,11 +1726,20 @@ function act(a, i) {
   paint();
   save();
 }
+let guardPointerTime=-Infinity;
+$("#guard").addEventListener("pointerdown",e=>{
+  if(!e.isPrimary||e.button!==0||$("#guard").disabled||!playing||dialog.open)return;
+  guardPointerTime=performance.now();
+  start();guardHit();
+});
 document.addEventListener("click", (e) => {
   start();
   if (e.target.closest("#appActions")) return;
   const b = e.target.closest("[data-act]");
   if (b) {
+    // Pointerdown already resolved this time-critical action. Keep the
+    // normal click for keyboard/assistive input and programmatic activation.
+    if(b.id==="guard"&&e.detail>0&&performance.now()-guardPointerTime<1000)return;
     const [a, n] = b.dataset.act.split(":");
     act(a, Number(n));
   } else if (e.target.closest("#scene") && !dialog.open) hit();

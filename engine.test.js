@@ -1091,12 +1091,12 @@ test("six magic effects are mechanically distinct, cost mana, never resurrect or
  const make=()=>{const s=E.fresh();Object.assign(s,{levels:[20,20,20],kills:6*N-1,record:6*N-1,runRecord:6*N-1});E.syncParty(s);return s;};
  const perform=(s,id)=>{let hit;assert(E.castMagic(s,id));E.tick(s,E.spells[id].cast+.001,h=>{if(h.magic)hit=h},undefined,false,{oneEncounter:true});assert(hit&&!hit.fizzle);assert(E.valid(s));return hit};
  const flare=make(),nova=make();assert(perform(flare,0).dealt>0);assert(perform(nova,4).dealt>0);
- const aegis=make(),base=E.incomingDamage(aegis);perform(aegis,1);assert(aegis.bulwark>5.9);assert.equal(E.incomingDamage(aegis),Math.round(base*.5));
+ const aegis=make(),base=E.incomingDamage(aegis);perform(aegis,1);assert(aegis.bulwark>5.9);assert(Math.abs(E.incomingDamage(aegis)-base*(1-E.spellProfile(aegis,1).reduction))<=1);
  const heal=make();heal.wounds=heal.levels.map((_,i)=>Math.floor(.7*E.maxHP(heal,i)));heal.rest[2]=20;heal.knockouts[2]=1;
  const before=heal.wounds.slice();perform(heal,2);assert(heal.wounds[0]<=before[0]-E.maxHP(heal,0)*.35);assert(heal.wounds[1]<before[1]);assert.equal(heal.wounds[2],before[2]);assert(heal.rest[2]>0);
  const spring=make();spring.manaUsed=[E.maxMP(spring,0)*.6,0,E.maxMP(spring,2)*.6];const beforeMP=spring.manaUsed.slice();perform(spring,3);
  assert(spring.manaUsed[0]<beforeMP[0]-E.maxMP(spring,0)*.19);assert(spring.manaUsed[2]<beforeMP[2]-E.maxMP(spring,2)*.19);assert(spring.manaUsed[1]>0);
- const surge=make(),power=E.damageMultiplier(surge,true,0);perform(surge,5);assert(surge.surge>7.9);assert(Math.abs(E.damageMultiplier(surge,true,0)-1.4*power)<1e-12);
+ const surge=make(),power=E.damageMultiplier(surge,true,0);perform(surge,5);assert(surge.surge>7.9);assert(Math.abs(E.damageMultiplier(surge,true,0)-E.spellProfile(surge,5).multiplier*power)<1e-12);
 });
 
 test("mana and casting freeze offline; KO blocks magic and regeneration; rebirth and v9 migration initialize full mana",()=>{
@@ -1120,4 +1120,30 @@ test("casting bosses periodically telegraph magic that hits all conscious heroes
  const shielded=make();shielded.bulwark=3;const shieldedBlow=hit(shielded);assert(shieldedBlow.area);assert(shieldedBlow.amount<=Math.ceil(blow.amount*.5)+1);
  const ko=make();ko.rest[1]=60;ko.knockouts[1]=1;const koBlow=hit(ko);assert.deepEqual(koBlow.hits.map(h=>h.victim),[0,2]);
  const regular=E.fresh();regular.kills=N-1;regular.enemyTurns=2;assert(!E.areaMagic(regular));
+});
+
+test("magic ranks develop automatically at milestones, scale every spell and survive existing saves",()=>{
+ const s=E.fresh();Object.assign(s,{levels:[1,15,120]});
+ assert.deepEqual(s.levels.map((_,i)=>E.magicRank(s,i)),[1,2,6]);
+ assert.deepEqual(s.levels.map((_,i)=>E.nextMagicLevel(s,i)),[15,30,180]);
+ const low=E.fresh();low.levels=[1,1,1]; E.syncParty(low);
+ const high=E.fresh();high.levels=[1800,1800,1800]; E.syncParty(high);
+ for(let id=0;id<6;id++){
+   assert.equal(E.spellProfile(low,id).rank,1);assert.equal(E.spellProfile(high,id).rank,13);
+   assert.notEqual(E.spellDescription(low,id),E.spellDescription(high,id));
+ }
+ assert.equal(E.nextMagicLevel(high,0),null);
+ assert(Math.abs(E.spellProfile(high,0).power-3.64)<1e-10);
+ assert(Math.abs(E.spellProfile(high,4).power-3.64)<1e-10);
+ assert(Math.abs(E.spellProfile(high,1).reduction-.68)<1e-10);
+ assert.equal(E.spellProfile(high,1).duration,9);
+ assert(Math.abs(E.spellProfile(high,2).leader-.65)<1e-10);
+ assert(Math.abs(E.spellProfile(high,2).reserve-.30)<1e-10);
+ assert(Math.abs(E.spellProfile(high,3).recovery-.44)<1e-10);
+ assert.equal(E.spellProfile(high,5).multiplier,2);
+ assert.equal(E.spellProfile(high,5).duration,12);
+ const saved=E.restore(structuredClone(high));assert(saved);
+ assert.equal(E.magicRank(saved,1),13);
+ saved.bulwark=9;saved.surge=12;assert(E.valid(saved));
+ assert.equal(E.magicRank(E.fresh(),1),0);
 });

@@ -180,6 +180,39 @@ export const spells=Object.freeze([
   Object.freeze({name:"Nova",icon:"nova",hero:2,cost:.30,cooldown:12,cast:.55,description:"A piercing astral burst. Deals 3 strikes + 2.4 seconds of Syl’s output."}),
   Object.freeze({name:"Surge",icon:"surge",hero:2,cost:.34,cooldown:18,cast:.48,description:"All party impacts deal 40% more damage for 8 seconds."}),
 ]);
+// Magic develops independently at meaningful level milestones. The rank is
+// derived from the hero's purchased level, so old saves gain their current
+// rank immediately and Rebirth keeps the original progression loop.
+export const magicMilestones=Object.freeze([1,15,30,50,80,120,180,260,400,600,900,1300,1800]);
+export function magicRank(s,i){
+  let rank=0;
+  for(const level of magicMilestones){if(s.levels[i]<level)break;rank++;}
+  return rank;
+}
+export const nextMagicLevel=(s,i)=>magicMilestones[magicRank(s,i)]??null;
+export function spellProfile(s,id){
+  const rank=Math.max(1,magicRank(s,spells[id].hero)),n=rank-1;
+  switch(id){
+    case 0:case 4:return {rank,power:1+.22*n};
+    case 1:return {rank,reduction:.50+.015*n,duration:6+.25*n};
+    case 2:return {rank,leader:.35+.025*n,reserve:.12+.015*n};
+    case 3:return {rank,recovery:.20+.02*n};
+    case 5:return {rank,multiplier:1.40+.05*n,duration:8+n/3};
+  }
+}
+const pct=n=>Math.round(n*1000)/10+"%";
+const seconds=n=>Math.round(n*10)/10+"s";
+export function spellDescription(s,id){
+  const p=spellProfile(s,id);
+  switch(id){
+    case 0:return "Piercing fire blade: "+rate(2.4*p.power)+" strikes + "+rate(1.2*p.power)+" seconds of Kael’s output.";
+    case 1:return "Reduces incoming damage by "+pct(p.reduction)+" for "+seconds(p.duration)+".";
+    case 2:return "Restores "+pct(p.leader)+" of the leader’s max HP and "+pct(p.reserve)+" to conscious reserves.";
+    case 3:return "Restores "+pct(p.recovery)+" max MP to the other conscious heroes.";
+    case 4:return "Piercing astral burst: "+rate(3*p.power)+" strikes + "+rate(2.4*p.power)+" seconds of Syl’s output.";
+    case 5:return "All party impacts deal "+pct(p.multiplier-1)+" more damage for "+seconds(p.duration)+".";
+  }
+}
 export const spellLockTime=1.8;
 function magicState(){
   return {manaUsed:[0,0,0],spellCD:[0,0,0,0,0,0],castSlot:6,castTime:0,spellLock:0,bulwark:0,surge:0};
@@ -202,7 +235,7 @@ export function castMagic(s,id){
   s.spellLock=spellLockTime;
   s.castSlot=id;
   s.castTime=spell.cast;
-  return {id,hero:spell.hero,duration:spell.cast};
+  return {id,hero:spell.hero,duration:spell.cast,rank:magicRank(s,spell.hero)};
 }
 function vitalState() {
   return { wounds: [0, 0, 0], rest: [0, 0, 0], knockouts: [0, 0, 0] };
@@ -307,7 +340,7 @@ export function rally(s) {
 // Every third attack by a spellcasting boss is a genuine party-wide blast.
 export const areaMagic=s=>isBoss(s)&&[11,22,27,29].includes(monster(s).id)&&s.enemyTurns%3===2;
 function woundParty(s){
-  const victim=s.leader, amount=Math.max(1,Math.round(strength(s)*.65*(island(s)===2?1.2:1)*(s.bulwark>0?.5:1)));
+  const victim=s.leader, amount=Math.max(1,Math.round(strength(s)*.65*(island(s)===2?1.2:1)*(s.bulwark>0?1-spellProfile(s,1).reduction:1)));
   const hits=[];
   for(let i=0;i<3;i++)if(standing(s,i)){
     s.wounds[i]=Math.min(maxHP(s,i),s.wounds[i]+amount);
@@ -506,7 +539,7 @@ export function valid(s) {
     s.spellCD.every((cd,i)=>cd<=spells[i].cooldown) &&
     Number.isInteger(s.castSlot) && s.castSlot<=6 &&
     (s.castSlot===6?s.castTime===0:s.castTime<=spells[s.castSlot].cast) &&
-    s.spellLock<=spellLockTime && s.bulwark<=6 && s.surge<=8 &&
+    s.spellLock<=spellLockTime && s.bulwark<=9 && s.surge<=12 &&
     s.guardCD <= 5 &&
     s.doctrine < doctrines.length &&
     Number.isInteger(s.doctrine) &&
@@ -850,7 +883,7 @@ function resetFoe(s) {
   Object.assign(s,{enemyTurns:0,exposed:0,lastImpact:0,lastAttacker:3,repeats:0});
 }
 export const damageMultiplier = (s, piercing = false, hero=3) =>
-  familiarRoad(s) * (s.surge>0?1.4:1) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
+  familiarRoad(s) * (s.surge>0?spellProfile(s,5).multiplier:1) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
   (enemyKind(s)==="spectre" && !piercing && hero!==3 && s.lastAttacker===hero ? Math.max(.45,1-(.15+.04*monster(s).evolution)*(s.repeats+1)) : 1);
 function damage(s, amount, st, piercing = false, hero=3, presentation) {
   let loot = 0,
@@ -917,26 +950,26 @@ function resolveMagic(s,presentation){
   s.castSlot=6;s.castTime=0;
   const spell=spells[id],hero=spell.hero;
   if(!standing(s,hero)||defeated(s))return {magic:true,id,hero,fizzle:true,loot:0,dealt:0,targets:[]};
-  const st=stats(s),result={magic:true,id,hero,dealt:0,loot:0,targets:[]};
+  const st=stats(s),profile=spellProfile(s,id),result={magic:true,id,hero,rank:profile.rank,dealt:0,loot:0,targets:[]};
   if(id===0||id===4){
-    const amount=id===0?2.4*st.tap+1.2*st.each[hero]:3*st.tap+2.4*st.each[hero];
+    const amount=(id===0?2.4*st.tap+1.2*st.each[hero]:3*st.tap+2.4*st.each[hero])*profile.power;
     Object.assign(result,damage(s,amount,st,true,hero,{...presentation,oneEncounter:true}));
   }else if(id===1){
-    s.bulwark=6;
+    s.bulwark=profile.duration;
     result.targets=s.levels.flatMap((_,i)=>standing(s,i)?[i]:[]);
   }else if(id===2){
     for(let i=0;i<3;i++)if(standing(s,i)){
-      const recover=Math.min(s.wounds[i],Math.ceil(maxHP(s,i)*(i===s.leader?.35:.12)));
+      const recover=Math.min(s.wounds[i],Math.ceil(maxHP(s,i)*(i===s.leader?profile.leader:profile.reserve)));
       s.wounds[i]=Math.max(0,s.wounds[i]-recover);
       result.targets.push(i);
     }
   }else if(id===3){
     for(let i=0;i<3;i++)if(i!==hero&&standing(s,i)){
-      s.manaUsed[i]=Math.max(0,s.manaUsed[i]-maxMP(s,i)*.20);
+      s.manaUsed[i]=Math.max(0,s.manaUsed[i]-maxMP(s,i)*profile.recovery);
       result.targets.push(i);
     }
   }else if(id===5){
-    s.surge=8;
+    s.surge=profile.duration;
     result.targets=s.levels.flatMap((_,i)=>standing(s,i)?[i]:[]);
   }
   return result;
@@ -958,7 +991,7 @@ export const guardCooldown = (s) => (s.doctrine === 1 ? 3 : 4);
 export const incomingDamage = (s) =>
   Math.max(
     1,
-    Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)*(s.bulwark>0?.5:1)),
+    Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)*(s.bulwark>0?1-spellProfile(s,1).reduction:1)),
   );
 export function guard(s,presentation) {
   if (down(s) || s.guardCD > 1e-8) return null;
