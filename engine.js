@@ -60,9 +60,9 @@ export const gifts = [
   ["sword", "First Light", "Double base tap power forever.", 1, 2, 14],
   ["sun", "Daybreak", "Multiply hero production by 1.5 forever.", 1, 2, 18],
   [
-    "loop",
-    "Living Echo",
-    "After Rebirth, your best 10-second tap rate generates passive Light. Each rank adds 15 percentage points to the base echo strength.",
+    "wing",
+    "Second Wind",
+    "Recover an additional 2% of maximum HP on every perfect Guard per rank.",
     2,
     2,
     6,
@@ -94,10 +94,10 @@ export const fmt = (n) => {
         ["", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No"][i];
 };
 export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
-// Base echo percentage, before terrain, bond and Dawn path multipliers.
-export const echoStrength = s => 25 + 15 * s.gifts[2];
+// Perfect guards heal the leader; this bonus replaces the old tap-record echo.
+export const parryRecovery=s=>((s.doctrine===1?.20:.12)+.02*s.gifts[2])*(island(s)===3?1.25:1);
 export const fresh = () => ({
-  v: 7,
+  v: 8,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
@@ -149,7 +149,6 @@ export const fresh = () => ({
   earned: 0,
   runs: 0,
   tier: 0,
-  echo: 0,
   peak: 0,
   best: 0,
   auto: true,
@@ -378,6 +377,19 @@ export function restore(raw) {
     s.progress=damaged*hp(s);
     s.enemyClock=Math.min(enemyPeriod(s)-1e-8,windup*enemyPeriod(s));
   }
+  if(s.v===7){
+    const damaged=s.progress/hp(s);
+    // Refund the exact historic price of Living Echo (2,4,8,16,32,64).
+    // No new perk is bought without the player's choice.
+    const rank=s.gifts[2];
+    if(!Number.isInteger(rank)||rank<0||rank>6)return null;
+    s.shards+=2*(2**rank-1);
+    s.gifts=s.gifts.slice();s.gifts[2]=0;
+    s.best=Math.max(s.best,s.echo??0);
+    s.v=8;
+    s.progress=damaged*hp(s);
+  }
+  delete s.echo;
   delete s.camp;
   delete s.training;
   if (!valid(s)) return null;
@@ -386,7 +398,7 @@ export function restore(raw) {
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 7) return false;
+  if (!s || s.v !== 8) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if(k==="queuedHits") continue;
@@ -415,7 +427,6 @@ export function valid(s) {
       s.leader,
       s.bond,
       s.best,
-      s.echo,
       s.earned,
       s.shards,
       s.runs,
@@ -474,7 +485,6 @@ export function valid(s) {
     s.gifts.every((n, i) => n <= gifts[i][5]) &&
     s.music <= 1 &&
     s.effects <= 1 &&
-    s.echo <= 120 &&
     s.best <= 120 &&
     s.kills <= maxEncounters &&
     s.opened.length <= 100
@@ -518,15 +528,15 @@ export const regions = [
   ["Ember forge", "Forge upgrades cost 20% less. Foes strike 20% harder."],
   [
     "Astral chorus",
-    "Finisher damage is 50% stronger. Echo production gains 25%.",
+    "Finisher damage is 50% stronger. Perfect guards heal 25% more HP.",
   ],
 ];
 export const doctrines = [
   ["Balanced", "The original Dawnblades playstyle.", 0],
-  ["Vanguard", "Guard cooldown −1s. Perfect guards heal 20% HP.", 1],
+  ["Vanguard", "Guard cooldown −1s. Base perfect-guard healing rises to 20% HP.", 1],
   ["Wayfarer", "Hero output +25%. Reserves heal 50% faster.", 1],
   ["Artificer", "Forge prices −25%. Chest rewards +20%.", 3],
-  ["Starcaller", "Echo output +50%. Overdrive lasts 6s longer.", 6],
+  ["Starcaller", "Reserves heal 50% faster. Overdrive lasts 6s longer.", 6],
 ];
 export const doctrineUnlocked = (s, i) =>
   !!doctrines[i] && s.runs >= doctrines[i][2];
@@ -548,7 +558,7 @@ const forgeGates = [0, 0, 1, 1, 2, 3, 4, 8].map(n=>n*stageSize);
 export const forgeUnlocked = (s, i) => s.record >= forgeGates[i];
 export const forgeGate = (i) => forgeGates[i];
 export const reserveRate = (s) =>
-  0.025 * (island(s) === 1 ? 1.5 : 1) * (s.doctrine === 2 ? 1.5 : 1);
+  0.025 * (island(s) === 1 ? 1.5 : 1) * ([2,4].includes(s.doctrine) ? 1.5 : 1) * bonus(s,2);
 export const boostDuration = (s) =>
   12 + s.gifts[4] * 3 + (s.doctrine === 4 ? 6 : 0);
 export const familiarRoad = (s) =>
@@ -562,15 +572,18 @@ export const regionIndex = s => realmIndex(s.kills,fightCount(s));
 export const monster = s => encounter(s.kills,spirit(s),fightCount(s));
 export const region = s => realms[regionIndex(s)];
 // Spread the previous difficulty curve across 31 regular encounters and a boss.
-export const hp = (s) => {
+export const baseHP = (s) => {
   const size=fightCount(s), depth=zone(s)*oldSize+(encounterNumber(s)-1)*5/(size-1);
   return Math.round(24 * 1.39 ** Math.min(90,depth) *
     1.25 ** Math.min(2400,Math.max(0,depth-90)) * (isBoss(s)?3:1));
 };
+// Do not scale enemy damage, attack speed or the Light chest with this bonus.
+export const bossEndurance=s=>2.5 * 2**Math.min(64,s.runs) * (1+.35*s.runs);
+export const hp=s=>Math.round(Math.min(1e280,baseHP(s)*(s.v>=8&&isBoss(s)?bossEndurance(s):1)));
 export const traits = [
   "tap power",
   "hero output",
-  "echo power",
+  "reserve healing",
   "Overdrive charge",
   "chest rewards",
   "rebirth crystals",
@@ -725,17 +738,11 @@ export function stats(s) {
         (mode === 1 ? 1.25 : 1) *
         bonus(s, 0) *
         power(s, 0);
-  const ghost =
-    ((tap * bonus(s, 2) * s.echo) / 10) *
-    (echoStrength(s) / 100) *
-    (island(s) === 3 ? 1.25 : 1) *
-    (s.doctrine === 4 ? 1.5 : 1);
   return {
     each,
     passive,
     tap,
-    ghost,
-    ps: passive + ghost,
+    ps: passive,
     loot:
       power(s, 2) *
       bonus(s, 4) *
@@ -806,7 +813,7 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
     s.progress = 0;
     const dragon=spirit(s)===5;
     // Replayed stages give ordinary Light and experience, but never duplicate scales or bond crystals.
-    loot += goal * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.6 : 1);
+    loot += baseHP(s) * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.6 : 1);
     if (dragon) {
       if (zone(s) >= Math.floor(furthest(s)/fightCount(s))) s.drakeBond += s.stageBond;
       s.stageBond = 0;
@@ -868,7 +875,7 @@ export function guard(s,presentation) {
   s.wounds[s.leader] = Math.max(
     0,
     s.wounds[s.leader] -
-      Math.ceil(maxHP(s, s.leader) * (s.doctrine === 1 ? 0.2 : 0.12)),
+      Math.ceil(maxHP(s, s.leader) * parryRecovery(s)),
   );
   const st = stats(s);
   s.focus += 0.18;
@@ -1129,13 +1136,10 @@ export function tick(s, dt, onImpact, onEnemy, offline = false, presentation) {
 }
 export function rebirth(s) {
   if (defeated(s) || !gain(s)) return false;
-  const a = gain(s),
-    echo = Math.max(s.best, s.echo),
-    shards = s.shards + a;
+  const a = gain(s), shards = s.shards + a;
   const next = {
     ...s,
     shards,
-    echo,
     ...vitalState(),
     pendingLevels: [0, 0, 0],
     xp:[0,0,0],runRecord:0,retreats:0,boostCD:0,

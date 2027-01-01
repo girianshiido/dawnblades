@@ -55,7 +55,7 @@ test("rebirth is gated and preserves permanent bonuses", () => {
   assert(E.rebirth(s));
   assert.equal(s.light, 0);
   assert.equal(s.levels[0] + s.items[0] + s.kills, 1);
-  assert.equal(s.echo, 40);
+  assert.equal(s.best, 40);
   assert(s.shards>=1);
   assert(E.stats(s).ps > 1);
   let aura = E.aura(s);
@@ -402,10 +402,10 @@ test("a resting reserve earns Light, a KO hero earns none until recovery", () =>
   E.tick(s, 0.1);
   assert(Math.abs(s.light - 9.2025) < 1e-8);
 });
-test("solo or duo KO allows Rally with no Light even with an echo", () => {
+test("solo or duo KO allows Rally with no Light even with high lifetime tap record", () => {
   for (const size of [1, 2]) {
     const s = E.fresh();
-    s.echo = 60;
+    s.best = 60;
     for (let i = 0; i < size; i++) {
       s.levels[i] = 1;
       s.rest[i] = 8;
@@ -667,7 +667,7 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 7);
+  assert.equal(r.v, 8);
   assert.equal(r.kills,7*N);
   for (const k of ["levels", "rest", "wounds", "light", "items"])
     assert.deepEqual(r[k], s[k]);
@@ -777,7 +777,7 @@ test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on r
 test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
  const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
  for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
- const s=E.restore(raw);assert.equal(s.v,7);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
+ const s=E.restore(raw);assert.equal(s.v,8);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
 });
 test("an underpowered, penniless defeated party can progress past its wall with repeated setbacks and zero guards",()=>{
   const s=E.fresh();Object.assign(s,{kills:3*N,runRecord:3*N,record:3*N,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
@@ -809,7 +809,7 @@ test("Overdrive cannot recharge while active and cooldown grows with duration",(
 });
 test("legacy training and active overdrive migrate with progress, no double penalty and no instant recharge",()=>{
  const s=E.fresh();Object.assign(s,{v:4,training:true,kills:13,record:18,runRecord:18,light:500,levels:[10,4,0],boost:4,charge:100,boostCD:0});
- const r=E.restore(s);assert.equal(r.v,7);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
+ const r=E.restore(s);assert.equal(r.v,8);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
 });
 test("12 realms introduce 30 distinct species, colored evolutions, rare rewards and coherent enemy scale",()=>{
  const s=E.fresh(),realms=new Set(),ids=new Set(),variants=new Set();let rare=0;
@@ -887,7 +887,7 @@ test("rapid taps preserve their direct Light and damage but cannot spam charge o
 });
 test("3.3 camp save migrates in place, keeps rewards, HP, and percentage of late foe damaged",()=>{
  const s=E.fresh();Object.assign(s,{v:5,camp:true,kills:143,record:143,runRecord:143,light:1e12,levels:[100,80,60],opened:[9,10],progress:24*1.39**143*3*.25,rest:[0,0,30],wounds:[5,5,100]});
- const r=E.restore(s);assert(r);assert.equal(r.v,7);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
+ const r=E.restore(s);assert(r);assert.equal(r.v,8);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
  assert(Math.abs(r.progress/E.hp(r)-.25)<1e-9);assert.deepEqual(r.levels,s.levels);
  assert.deepEqual(r.wounds,s.wounds);assert(E.valid(r));
 });
@@ -902,20 +902,43 @@ test("veteran migration aligns much older target indices without wiping permanen
  const r=E.restore(s);assert(r);assert.equal(r.runs,29);assert.equal(r.earned,125);assert.equal(r.shards,33);assert(E.target(r.tier)[1]<=25);assert(E.valid(r));
 });
 
-test("Living Echo shows the actual carried-record production and gains 15 percentage points per rank",()=>{
-  const s=E.fresh();
+test("Second Wind upgrades perfect-guard recovery; tap records no longer inflate production",()=>{
+  const s=E.fresh();s.levels=[30,1,1];
+  const base=E.stats(s).ps;
   s.best=120;
-  s.gifts[2]=6;
-  assert.equal(E.echoStrength(s),115);
-  assert.equal(E.stats(s).ghost,0,"a new record does not become an echo before Rebirth");
-  s.echo=80;
+  assert.equal(E.stats(s).ps,base);
   for(let rank=0;rank<=6;rank++){
-    s.gifts[2]=rank;
-    const strength=25+15*rank,st=E.stats(s);
-    assert.equal(E.echoStrength(s),strength);
-    assert.ok(Math.abs(st.ghost-st.tap*8*strength/100)<1e-8);
+    s.gifts[2]=rank;s.wounds[0]=E.maxHP(s,0)-1;s.guardCD=0;
+    s.enemyClock=E.enemyPeriod(s)-.1;
+    const before=s.wounds[0],heal=Math.ceil(E.maxHP(s,0)*(.12+.02*rank));
+    assert.equal(E.guard(s,{oneEncounter:true}).kind,"perfect");
+    assert.equal(s.wounds[0],Math.max(0,before-heal));
+    assert(Math.abs(E.parryRecovery(s)-(.12+.02*rank))<1e-10);
   }
-  assert.equal(E.stats(s).ps,E.stats(s).passive+E.stats(s).ghost);
+  assert.equal(E.stats(s).ps,E.stats(s).passive);
+});
+test("migration refunds retired Echo ranks once and keeps records and unrelated purchases",()=>{
+  const s=E.fresh();Object.assign(s,{v:7,shards:40,runs:6,tier:3,echo:110,best:70,kills:N-1,record:4*N,runRecord:N-1,levels:[23,17,11],light:1e6});
+  s.gifts=[5,3,6,2,1,1];s.progress=E.hp(s)*.42;
+  const r=E.restore(s);
+  assert(r);assert.equal(r.v,8);assert.equal(r.shards,166);assert.deepEqual(r.gifts,[5,3,0,2,1,1]);
+  assert.equal(r.best,110);assert(!("echo" in r));assert.equal(r.light,s.light);
+  assert.equal(r.kills,s.kills);assert(Math.abs(r.progress/E.hp(r)-.42)<1e-12);
+  assert.deepEqual(E.restore(r),r);
+});
+test("boss endurance rises at every Rebirth without increasing attack power, speed or chest value",()=>{
+  const s=E.fresh();s.levels=[20,15,12];s.kills=N-1;
+  let previousHP=0;
+  const strength=E.strength(s),period=E.enemyPeriod(s),base=E.baseHP(s);
+  for(let runs=0;runs<35;runs++){
+    s.runs=runs;s.kills=N-1;s.progress=0;s.focus=0;s.enemyClock=0;
+    const hp=E.hp(s);assert(hp>previousHP);previousHP=hp;
+    assert.equal(E.strength(s),strength);assert.equal(E.enemyPeriod(s),period);
+    assert.equal(E.baseHP(s),base);
+    const chest=base*E.stats(s).loot*2;
+    const hit=E.land(s,{hero:0,amount:hp*2,finisher:false,note:0},{oneEncounter:true});
+    assert.equal(hit.loot,chest);assert.equal(s.kills,N);
+  }
 });
 
 test("visible combat stops overkill at every boss boundary and preserves queued strikes during the intro",()=>{
@@ -990,7 +1013,7 @@ test("all six locations of a v6 stage migrate with the same boss count, family, 
     s.progress=E.hp(s)*.42;s.enemyClock=E.enemyPeriod(s)*.34;
     const species=E.monster(s).id;
     const restored=E.restore(s);
-    assert(restored);assert.equal(restored.v,7);assert.equal(E.zone(restored),stage);
+    assert(restored);assert.equal(restored.v,8);assert.equal(E.zone(restored),stage);
     assert.equal(E.clearedBosses(restored),stage);assert.equal(E.monster(restored).id,species);
     assert.equal(E.isBoss(restored),i===5);assert.equal(E.regionIndex(restored),E.regionIndex(s));
     assert(Math.abs(restored.progress/E.hp(restored)-.42)<1e-12);

@@ -1,3 +1,4 @@
+import {detailedBoss} from "./boss-art.js";
 // Display species are independent of the six bonded spirit archetypes.
 // Each region has an intentional roster; repeated expeditions evolve the
 // same recognizable species without changing the saved encounter index.
@@ -67,7 +68,7 @@ export function encounter(kills, family, size=stageSize){
   const result=Object.freeze({ ...base,id,name,evolution,hue,rare,sky:realm.sky,realm:realm.name,
     tempo:base.tempo*(evolution===1?.96:evolution===2?.90:1)*(rare?.94:1),
     power:base.power*(evolution===1?1.06:evolution===2?1.13:1)*(rare?1.15:1),
-    art:id<6 && ![2,3,4].includes(id)?"art/m"+id+".webp":"art/beast"+id+".webp",
+    art:detailedBoss(id)?"art/bossface"+id+".webp":id<6 && ![2,3,4].includes(id)?"art/m"+id+".webp":"art/beast"+id+".webp",
   });
   cache.set(key,result);return result;
 }

@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v3.6.0";
+const VERSION = "dawnblades-v3.7.0";
 const assets = [
   "./",
   "index.html",
@@ -9,6 +9,7 @@ const assets = [
   "style.css",
   "manifest.webmanifest",
   "bestiary.js",
+  "boss-art.js",
   "battle-art.js",
   "backdrop.js",
   "monster-art.js",
@@ -31,6 +32,7 @@ for (const [type, n] of Object.entries({
 for(let i=2;i<30;i++)if(i<5||i>=6)assets.push("art/beast"+i+".webp");
 for(let id=0;id<30;id++)assets.push("art/anim"+id+".webp");
 for(let id=0;id<3;id++)assets.push("art/ko"+id+".webp");
+for(const id of [5,11,22,25,27,28,29])assets.push("art/boss"+id+".webp","art/bossface"+id+".webp");
 const effects=["sword","star","claw","parry","vanish","coin","surge","roar"].map(n=>"audio/"+n+".mp3");
 assets.push(...effects);
 const music=["title","journey","battle","rebirth"].map(n=>"audio/"+n+".mp3");

@@ -86,7 +86,7 @@ const clock = (duration) =>
   String(Math.ceil(duration) % 60).padStart(2, "0");
 const healthy = () => s.levels.filter((_, i) => E.standing(s, i)).length;
 const hpText = (i) => E.health(s, i) + "/" + E.maxHP(s, i);
-const nav = ["Heroes", "Forge", "Echoes", "Rebirth"];
+const nav = ["Heroes", "Forge", "Rebirth"];
 const coin = icon("sun"),
   gem = icon("crystal");
 const button = (act, html, cls = "chip") =>
@@ -185,7 +185,7 @@ $("#dust").innerHTML = Array.from(
 ).join("");
 $("nav").innerHTML = nav
   .map((t, i) =>
-    button("tab:" + i, icon(["heroes", "forge", "loop", "rebirth"][i]) + t, ""),
+    button("tab:" + i, icon(["heroes", "forge", "rebirth"][i]) + t, ""),
   )
   .join("");
 function heroesPanel() {
@@ -240,6 +240,7 @@ function heroesPanel() {
         ),
       )
       .join("") +
+    '<button class="formationButton" data-act="formation" title="Party formation" aria-label="Party formation">'+icon("heroes")+'</button>'+
     "</div></div>"+
     (s.gifts[5]?'<details class="block automation34"><summary>Hero automation · '+(s.auto?"On":"Off")+'</summary>'+
     row(title("Investment strategy","Choose how Guiding Star invests your Light."),button("heroAuto",s.auto?"Pause":"Start"))+
@@ -259,11 +260,7 @@ function store(permanent) {
           "<div>" +
           title(name + ' <em id="rank' + i + '"></em>', desc) +
           (permanent && i === 2 ?
-            '<div class="echo-readout"><p>Echo output <strong id="livingEchoOutput">+' +
-            rate(E.stats(s).ghost) + ' Light/s</strong></p><p><em id="livingEchoStrength">' +
-            E.echoStrength(s) + '%</em> base echo strength · ' +
-            (s.runs ? s.echo + ' taps / 10s carried over' : 'Starts after your first Rebirth') +
-            '</p></div>' : "") +
+            '<p class="perkValue">Perfect Guard: <em id="parryRecovery">'+rate(E.parryRecovery(s)*100)+'% HP</em></p>' : "") +
           "</div>" +
           gold(
             (permanent ? "gift:" : "buy:") + i,
@@ -280,121 +277,47 @@ function store(permanent) {
   );
 }
 function forgePanel() {
-  return (
-    '<div class="wrap">' +
-    (E.automationUnlocked(s)
-      ? block(
-          row(
-            title(
-              "Forge automation",
-              "Rank affordable upgrades by benefit and your selected priority; invest up to 25% of Light.",
-            ),
-            button("forgeAuto", s.forgeAuto ? "On" : "Off"),
-          ) +
-            '<div class="forgeChoices">' +
-            E.priorities
-              .map(([name], i) =>
-                button(
-                  "priority:" + i,
-                  name,
-                  s.forgeOrder === i ? "chip active" : "chip",
-                ),
-              )
-              .join("") +
-            "</div>",
-        )
-      : "") +
-    '<details class="block scaleBox" ' +
-    (E.available(s) ? "open" : "") +
-    '><summary>Boss seals · <em id="scales"></em></summary>' +
-    row(
-      "<p>Each stage boss drops one seal. Redistribute freely until rebirth.</p>",
-      button("refund", "Reclaim"),
-    ) +
-    '<div class="row">' +
-    E.paths
-      .map(([ic, name, desc], i) =>
-        button(
-          "infuse:" + i,
-          icon(ic) + name + ' <em id="spent' + i + '"></em>',
-        ),
-      )
-      .join("") +
-    '</div><p class="pass" id="effectsText"></p></details>' +
-    store(false) +
-    "</div>"
-  );
+  return '<div class="forgeCompact">'+
+    '<div class="forgeTools" id="forgeTools">'+
+      '<button class="chip" data-act="seals" id="sealButton" title="Allocate boss seals">'+icon("star")+'<span>Seals <em id="sealCount"></em></span></button>'+
+      '<button class="chip" data-act="forgeConfig" id="forgeConfigButton" title="Forge automation">'+icon("settings")+'<span id="forgeStatus"></span></button>'+
+    '</div><div class="forgeGrid">'+
+    forge.map(([symbol,name,desc],i)=>
+      '<article class="forgeTile" id="forgeTile'+i+'">'+
+      '<button class="forgeInfo" data-act="forgeInfo:'+i+'" title="'+desc+'" aria-label="'+name+' details">'+
+        icon(symbol)+'<span><b>'+name+'</b><small id="rank'+i+'"></small></span></button>'+
+      gold("buy:"+i,coin+'<b id="price'+i+'"></b>')+'</article>'
+    ).join("")+'</div></div>';
 }
-function echoPanel() {
-  const count = healthy();
-  const [tech, desc] = E.arts[s.chain[2]];
-  const [name, effect] = E.refrain(s.chain);
-  return (
-    '<div class="wrap">' +
-    block(
-      row(
-        title(
-          "Refrain · <em>" + name + "</em>",
-          effect+(s.rest.some(Boolean)?". Allies cover KO notes.":count===1?". Recruit to change notes.":""),
-        ),
-        button("guide", "All refrains"),
-      ) +
-        '<div class="row"><small>'+(s.customPattern?"Custom refrain":"Automatic party refrain")+'</small>'+
-        button("defaultRefrain","Auto arrange")+'</div>'+
-        '<div class="row">' +
-        s.chain
-          .map((h, i) =>
-            button(
-              "note:" + i,
-              '<span class="count">' +
-                (i + 1) +
-                '</span><img alt="" src="art/face' +
-                h +
-                '.webp">' +
-                heroes[h][0] +
-                '<small class="noteRole">' +
-                (i === 0
-                  ? ["Focus", "Mend", "Charge"][h]
-                  : i === 1
-                    ? ["Ward", "Rest", "Mark"][h]
-                    : "Finisher") +
-                "</small>",
-              "choice c" + h,
-            ),
-          )
-          .join("") +
-        '</div><p class="pass"><em>3rd strike · ' +
-        tech +
-        "</em>" +
-        desc +
-        "</p><p class='pass'>First note · " +
-        ["Extra Focus", "Mend leader", "+3 Overdrive"][s.chain[0]] +
-        "<br>Second note · " +
-        [
-          "Halve next incoming blow (3s technique cooldown)",
-          "Heal reserves by 5% HP (3s technique cooldown)",
-          "Next finisher deals and earns 35% more",
-        ][s.chain[1]] +
-        "</p>"+
-        '<div class="row refrainPreview">'+data("Output /s",'<span id="previewOutput"></span>')+
-        data("Next strike",'<span id="previewStrike"></span>')+'</div>'+
-        '', 
-    ) +
-    block(
-      title(
-        "Living Echo",
-        "At Rebirth, the record from your best ten seconds of taps is carried into the next run as passive Light. Living Echo increases the base strength by 15 percentage points per rank.",
-      ) +
-        row(
-          '<p>Best burst · <em id="best"></em> / 10s</p>',
-          '<p>Carried record · <em id="echoRecord"></em> / 10s</p>',
-        ) +
-        '<div class="echo-readout"><p>Echo output <strong id="ghost"></strong></p>' +
-        '<p><em id="echoStrength"></em> base echo strength' +
-        (s.runs ? '' : ' · Starts after your first Rebirth') + '</p></div>',
-    ) +
-    "</div>"
-  );
+function forgeInfo(i) {
+  const [symbol,name,desc]=forge[i];
+  show("forgeInfo",name,
+    '<div class="forgeDetail">'+icon(symbol)+title("Rank "+s.items[i],desc)+'</div>'+
+    data("Next rank",E.forgeUnlocked(s,i)?(E.cost(s,i)===Infinity?"MAX":rate(E.cost(s,i))+" Light"):"Stage "+(E.forgeGate(i)/E.stageSize+1))+
+    (Number.isFinite(E.cost(s,i))?gold("buy:"+i,"Upgrade "+coin+rate(E.cost(s,i))):"")+button("close","Close"));
+}
+function sealsPanel() {
+  show("seals","Boss seals",
+    row(data("Available",'<span id="scales"></span>'),button("refund","Reclaim"))+
+    E.paths.map(([ic,name,desc],i)=>'<div class="row"><div>'+title(name+' <em id="spent'+i+'"></em>',desc+' per seal')+'</div>'+
+      button("infuse:"+i,icon(ic)+" +1")+'</div>').join("")+button("close","Done"));
+}
+function forgeConfig() {
+  show("forgeConfig","Forge automation",
+    row(title("Auto-upgrade","Invest up to 25% of current Light."),button("forgeAuto",s.forgeAuto?"On":"Off",s.forgeAuto?"chip active":"chip"))+
+    '<div class="forgeChoices">'+E.priorities.map(([name],i)=>button("priority:"+i,name,s.forgeOrder===i?"chip active":"chip")).join("")+'</div>'+
+    button("close","Done"));
+}
+// Formation is an optional tool, not an entire navigation tab.
+function formationPanel() {
+  const [tech,desc]=E.arts[s.chain[2]], [name,effect]=E.refrain(s.chain);
+  show("formation","Party formation",title(name,effect)+
+    '<div class="formationNotes">'+s.chain.map((h,i)=>button("note:"+i,
+      '<img alt="" src="art/face'+h+'.webp"><b>'+heroes[h][0]+'</b><small>'+(
+      i===0?["Focus","Mend","Charge"][h]:i===1?["Ward","Rest","Mark"][h]:"Finisher")+'</small>',"choice c"+h)).join("")+'</div>'+
+    title(tech,desc)+row(data("Output /s",rate(E.stats(s).ps)),data("Next strike",rate(E.nextStrike(s).amount)))+
+    row(button("defaultRefrain","Auto arrange"),button("guide","All refrains"))+
+    button("close","Done"));
 }
 function prestigePanel() {
   const [light, bosses] = E.target(s.tier);
@@ -457,7 +380,7 @@ function panel() {
     a.classList.toggle("active", i === tab);
     a.setAttribute("aria-pressed", String(i === tab));
   });
-  $("#panel").innerHTML = [heroesPanel, forgePanel, echoPanel, prestigePanel][
+  $("#panel").innerHTML = [heroesPanel, forgePanel, prestigePanel][
     tab
   ]();
   $("#panel").scrollTop = 0;
@@ -469,7 +392,6 @@ const bossIntro=makeBossIntro();
 const presentation={bossBoundaries:true,oneEncounter:true,shouldPause:()=>bossIntro.active||!monsterReady()};
 const combatBlocked=()=>bossIntro.active||!monsterReady();
 let arrival = null,
-  lastRoster = "",
   old = -1,
   lead = -1;
 function scene() {
@@ -600,10 +522,6 @@ function paint() {
   );
   const next = E.nextStrike(s, st),
     amount = "+" + rate(next.amount * (next.finisher && s.mark ? 1.35 : 1));
-  const roster =
-    s.levels.map((_, i) => E.standing(s, i)).join() + s.chain.join()+s.customPattern;
-  if (tab === 2 && roster !== lastRoster) $("#panel").innerHTML = echoPanel();
-  lastRoster = roster;
   const colors = ["#ff8b48", "#3adff7", "#ba88ff"];
   $$("#beats i").forEach((a, i) => {
     a.classList.toggle("filled", i < s.combo);
@@ -650,7 +568,7 @@ function paint() {
     tab !== 1 &&
       (E.available(s) > 0 || forge.some((_, i) => E.cost(s, i) <= s.light)),
   );
-  $$("nav button")[3].classList.toggle("badge", tab !== 3 && E.gain(s) > 0);
+  $$("nav button")[2].classList.toggle("badge", tab !== 2 && E.gain(s) > 0);
   if (tab === 0)
     heroes.forEach(([name], i) => {
       const [n, c] = E.quote(s, i, qty);
@@ -717,10 +635,7 @@ function paint() {
         fmt(c) +
         " Light";
     });
-  if (mode === "gifts") {
-    write("#livingEchoOutput", "+" + rate(st.ghost) + " Light/s");
-    write("#livingEchoStrength", E.echoStrength(s) + "%");
-  }
+  if (mode === "gifts") write("#parryRecovery",rate(E.parryRecovery(s)*100)+"% HP");
   for (const perm of [false, true]) {
     if (perm ? mode !== "gifts" : tab !== 1) continue;
     const parent = perm ? "#content " : "#panel ";
@@ -730,12 +645,20 @@ function paint() {
       if (!a) return;
       write(parent + "#rank" + i, "· " + (perm ? s.gifts : s.items)[i]);
       const locked = !perm && !E.forgeUnlocked(s, i);
-      a.textContent = locked
+      const label = locked
         ? "Stage " + (E.forgeGate(i) / E.stageSize + 1)
         : c === Infinity
           ? "MAX"
           : fmt(c);
+      if(a.textContent!==label)a.textContent=label;
       a.parentElement.disabled = !Number.isFinite(c);
+      if(!perm){
+        const tile=$("#forgeTile"+i);
+        tile.classList.toggle("locked",locked);
+        tile.classList.toggle("affordable",Number.isFinite(c)&&c<=s.light);
+        a.parentElement.title=locked?label:(c===Infinity?"Fully upgraded":"Upgrade "+item[1]+" · "+label+" Light");
+        a.parentElement.ariaLabel=locked?item[1]+" unlocks at "+label:(c===Infinity?item[1]+" fully upgraded":"Upgrade "+item[1]+" for "+label+" Light");
+      }
       a.parentElement.classList.toggle("dim", c > (perm ? s.shards : s.light));
     });
   }
@@ -753,36 +676,30 @@ function paint() {
     if (btn) btn.disabled = !!s.rest[i];
   }
   if (tab === 1) {
-    $("#panel .scaleBox").hidden = E.furthest(s)<E.stageSize;
-    const num = E.available(s);
-    write("#scales", num + " left");
-    E.paths.forEach((v, i) => {
-      write("#spent" + i, "×" + s.scales[i]);
-      $("#spent" + i).parentElement.disabled = num === 0;
+    const seals=E.furthest(s)>=E.stageSize,auto=E.automationUnlocked(s),num=E.available(s);
+    $("#sealButton").hidden=!seals;
+    $("#forgeConfigButton").hidden=!auto;
+    $("#forgeTools").hidden=!seals&&!auto;
+    $("#sealButton").classList.toggle("active",num>0);
+    write("#sealCount",num);
+    write("#forgeStatus",s.forgeAuto?"Auto · On":"Auto · Off");
+  }
+  if(mode==="seals"){
+    const num=E.available(s);
+    write("#scales",num);
+    E.paths.forEach((v,i)=>{
+      write("#spent"+i,"×"+s.scales[i]);
+      $('#content [data-act="infuse:'+i+'"]').disabled=num===0;
     });
-    write("#effectsText", E.paths.map((a) => a[1] + " " + a[2]).join(" · "));
-    $('[data-act="refund"]').disabled = !s.scales.some(Boolean);
+    $('#content [data-act="refund"]').disabled=!s.scales.some(Boolean);
+  }
+  if(mode==="formation"){
+    $$("#content .choice").forEach((a,i)=>{
+      a.disabled=healthy()<2;
+      a.classList.toggle("active",i===s.combo);
+    });
   }
   if (tab === 2) {
-    write("#previewOutput",rate(st.ps));
-    write("#previewStrike",rate(E.nextStrike(s,st).amount));
-    write("#best", s.best + " taps");
-    write("#echoRecord", s.echo + " taps");
-    write("#ghost", "+" + rate(st.ghost) + " Light/s");
-    write("#echoStrength", E.echoStrength(s) + "%");
-    $$(".choice").forEach((a, i) => {
-      a.classList.toggle("active", i === s.combo);
-      a.disabled = healthy() < 2;
-      if(!a.disabled){
-        const copy={...s,chain:s.chain.slice(),pattern:s.pattern.slice()};
-        if(E.changeNote(copy,i)){
-          const future=E.stats(copy);
-          a.title=heroes[copy.chain[i]][0]+" · "+rate(future.ps)+" Light/s · "+rate(future.tap)+" base strike";
-        }
-      }
-    });
-  }
-  if (tab === 3) {
     const [light, bosses] = E.target(s.tier),
       gain = E.gain(s);
     write("#gain", gain ? "+" + fmt(gain) : "Locked");
@@ -970,7 +887,7 @@ function statsPanel() {
     "Light ledger",
     data("Light per tap", rate(st.tap)) +
       data("Heroes / sec", rate(st.passive)) +
-      data("Echo / sec", rate(st.ghost)) +
+      data("Best taps in 10s",fmt(s.best)) +
       data("Peak / sec without Overdrive", rate(s.peak)) +
       data("Light earned this run", fmt(s.run)) +
       data("All-time Light", fmt(s.total)) +
@@ -1008,7 +925,7 @@ function help() {
       title("4 · Recover after defeat","After Game Over, load a save or Accept Defeat. Lose 25% of current Light and return eight encounters with full HP. Keep levels, experience, upgrades and scales. Combat resumes normally. Repeated battles earn Light and XP, without duplicate Boss seals. Every mastery rank adds 4% HP and output.")+
       title(
         "5 · Invest",
-        "Kael starts at level 1. Hire Mira and Syl to unlock more notes in Echoes. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
+        "Kael starts at level 1. Hire Mira and Syl to expand your party; adjust its order from the formation icon. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
       ) +
       title(
         "6 · Multiply",
@@ -1016,7 +933,7 @@ function help() {
       ) +
       title(
         "7 · Rebirth",
-        "Earn 85K Light and defeat three bosses for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Your best ten-second tap rate is stored at Rebirth and generates passive Light in later runs. Living Echo adds 15 percentage points to its base strength per rank. Choose a Dawn path before the first boss in later runs. At two Rebirths, road memory accelerates earlier stages. Measured strikes recharge Focus and Overdrive at most once every 0.85s; perfect parries also supply charge. Reach stage 17 to unlock Forge automation.",
+        "Earn 85K Light and defeat three bosses for your first rebirth. Both goals are tracked in Rebirth. Later runs require more Light and deeper stages. Bosses gain endurance each Rebirth, but not attack power or speed. Second Wind improves perfect-guard healing. Choose a Dawn path before the first boss in later runs. At two Rebirths, road memory accelerates earlier stages. Measured strikes recharge Focus and Overdrive at most once every 0.85s; perfect parries also supply charge. Reach stage 17 to unlock Forge automation.",
       ) +
       gold("close", "Back to the sky"),
   );
@@ -1116,11 +1033,7 @@ function askRebirth() {
       "Keep your legacy",
       "Gain at least " +
         fmt(E.gain(s)) +
-        " crystals. Carry over your record of " +
-        Math.max(s.best, s.echo) +
-        " taps per ten seconds as passive Light at " +
-        E.echoStrength(s) +
-        "% base echo strength. Your gifts, goals, refrain and records stay.",
+        " crystals. Your permanent gifts, goals, formation and records stay. Bosses gain additional endurance.",
     ) +
       title(
         "Start over",
@@ -1438,13 +1351,13 @@ function act(a, i) {
     case "forgeAuto":
       if (E.automationUnlocked(s)) {
         s.forgeAuto = !s.forgeAuto;
-        panel();
+        if(mode==="forgeConfig")forgeConfig();else panel();
       }
       break;
     case "priority":
       if (E.automationUnlocked(s) && E.priorities[i]) {
         s.forgeOrder = i;
-        panel();
+        if(mode==="forgeConfig")forgeConfig();else panel();
       }
       break;
     case "doctrines":
@@ -1484,6 +1397,7 @@ function act(a, i) {
       }
       break;
     case "tab":
+      if(!nav[i])return;
       tab = i;
       panel();
       break;
@@ -1491,6 +1405,14 @@ function act(a, i) {
       qty = i;
       panel();
       break;
+    case "forgeInfo":
+      if(forge[i])forgeInfo(i);return;
+    case "seals":
+      if(E.furthest(s)>=E.stageSize)sealsPanel();return;
+    case "forgeConfig":
+      if(E.automationUnlocked(s))forgeConfig();return;
+    case "formation":
+      formationPanel();return;
     case "infuse":
       if (E.infuse(s, i)) {
         play("buy");
@@ -1552,7 +1474,7 @@ function act(a, i) {
               gold("lead:" + i, "Lead with " + heroes[i][0])
             : "<p>Hire " +
               heroes[i][0] +
-              " from Heroes to unlock this technique and add them to Echoes.</p>" +
+              " from Heroes to unlock this technique and add them to your formation.</p>" +
               button("close", "Back to Heroes")),
       );
       break;
@@ -1588,7 +1510,7 @@ function act(a, i) {
         );
       break;
     case "buy":
-      if (E.buy(s, i)) play("buy");
+      if (E.buy(s, i)) {play("buy");if(mode==="forgeInfo")forgeInfo(i);}
       else if (E.cost(s, i) === Infinity) notice("Fully upgraded");
       else notice("Requires " + fmt(E.cost(s, i)) + " Light");
       break;
@@ -1612,10 +1534,10 @@ function act(a, i) {
       giftsPanel();
       break;
     case "defaultRefrain":
-      E.defaultPattern(s,true);E.syncParty(s);s.combo=0;panel();break;
+      E.defaultPattern(s,true);E.syncParty(s);s.combo=0;formationPanel();break;
     case "note":
       if (!E.changeNote(s, i)) return;
-      panel();
+      formationPanel();
       play("note", s.chain[i]);
       break;
     case "guide":
@@ -1635,7 +1557,7 @@ function act(a, i) {
           ) +
           title(
             "Duet · two matching notes",
-            "Boost every tap by 25%, including your echo.",
+            "Boost every tap by 25%.",
           ) +
           title(
             "Harmony · all three in order",
@@ -1645,7 +1567,7 @@ function act(a, i) {
             "Rhapsody · reverse order",
             "Syl → Mira → Kael, starting anywhere. Gain 30% more hero output and 60% more Light from chests.",
           ) +
-          button("close", "Back"),
+          button("formation", "Back"),
       );
       break;
     case "rebirth":
@@ -1679,7 +1601,7 @@ function act(a, i) {
         '<img src="'+E.monster(s).art+'" alt="" style="display:block;width:min(55%,220px);margin:0 auto 12px">'+
         data("HP",rate(E.hp(s)-s.progress)+" / "+rate(E.hp(s)))+
         title("Combat trait",E.enemyTrait(s))+
-        (E.spirit(s)===5?data("Encounter","Boss"):"")+
+        (E.spirit(s)===5?data("Boss endurance","×"+rate(E.bossEndurance(s))):"")+
         button("close","Close"));
     case "map":
       show(

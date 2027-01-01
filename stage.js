@@ -1,5 +1,6 @@
 import {atlasInfo,motion,camera,poseRegistration} from "./battle-art.js";
 import {realms} from "./bestiary.js";
+import {bossAtlasInfo,detailedBoss,bossAtlasSource,atlasGrid} from "./boss-art.js";
 import {heroFrame,heroTrajectory} from "./combat-presentation.js";
 import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
@@ -37,11 +38,11 @@ const bound = (v) => Math.min(1, Math.max(0, v));
 const ease = (t) => 1 - (1 - bound(t)) ** 3;
 const scene = $("#scene"), ground=$("#ground"), sky=$("#sky");
 const partyNames=["Kael","Mira","Syl"];
-let backdrop=0, unit=0, partySignature="", recruited=[0], partyLeader=0;
+let backdrop=0, unit=0, battleGeometry=null, partySignature="", recruited=[0], partyLeader=0;
 let creature=null, enemyMotion=null, recoilMotion=null, poseTimer=[], recoilTimer, currentFrame=0;
 // Two six-species rosters (usually fewer after deduplication) fit in this
 // bounded LRU. The active image also remains attached to the battlefield.
-const atlases=makeLandscapeLoader({source:id=>"art/anim"+id+".webp",maxEntries:12});
+const atlases=makeLandscapeLoader({source:bossAtlasSource,maxEntries:12});
 const atlasPrefetch=makeAtlasPrefetch(atlases.preload);
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
 let activeAtlas=null, targetCreature=null, pendingAtlas=null, atlasGeneration=0, retryAt=0, targetArrival=null;
@@ -71,12 +72,13 @@ function layoutBattle(){
   const cw=scene.clientWidth,ch=scene.clientHeight;
   if(!cw||!ch)return;
   const geometry=camera(cw,ch,innerWidth,innerHeight,backdrop);
-  unit=geometry.unit;
+  unit=geometry.unit;battleGeometry=geometry;
   scene.style.setProperty("--hud-top",geometry.hudTop+"px");
   scene.style.setProperty("--hud-height",geometry.hudHeight+"px");
   scene.style.setProperty("--combat-unit",unit+"px");
   scene.style.setProperty("--battle-ground",(ch-geometry.ground)+"px");
   arrangeParty();
+  sizeCreature();
 }
 const landscapes=makeLandscapeLoader();
 let frontLandscape=null, previousLandscape=null, landscapeFade=null;
@@ -174,16 +176,16 @@ function changePose(frame,blend=true) {
   if(frame!==previous){
     stopPoseBlend();
     if(blend&&!calm&&!reduced.matches&&activeAtlas?.naturalWidth&&creature){
-      const cw=activeAtlas.naturalWidth/2,ch=activeAtlas.naturalHeight/2;
+      const [cols,rows]=atlasGrid(creature.id),cw=activeAtlas.naturalWidth/cols,ch=activeAtlas.naturalHeight/rows;
       if(poseGhost.width!==cw)poseGhost.width=cw;
       if(poseGhost.height!==ch)poseGhost.height=ch;
       ghostCtx.clearRect(0,0,cw,ch);
-      ghostCtx.drawImage(activeAtlas,(previous%2)*cw,Math.floor(previous/2)*ch,cw,ch,0,0,cw,ch);
-      const old=poseRegistration(creature.id,previous);
+      ghostCtx.drawImage(activeAtlas,(previous%cols)*cw,Math.floor(previous/cols)*ch,cw,ch,0,0,cw,ch);
+      const old=bossRegistration(creature.id,previous);
       poseGhost.style.transformOrigin=old.anchor*100+"% 99%";
       poseGhost.style.transform="translateX("+old.shift*100+"%) scale("+old.scale+")";
       poseGhost.hidden=false;
-      const duration=frame===2?65:frame===3?55:105;
+      const duration=detailedBoss(creature.id)?(frame===2?85:frame===3?75:150):(frame===2?65:frame===3?55:105);
       const fade=poseGhost.animate([{opacity:.95},{opacity:0}],{duration,easing:"ease-out"});
       poseFade=fade;
       frameFade=monsterFrame.animate([{opacity:.5},{opacity:1}],{duration,easing:"ease-out"});
@@ -192,9 +194,12 @@ function changePose(frame,blend=true) {
   }
   currentFrame=frame;
   mob.dataset.pose=frame;
-  mob.style.setProperty("--atlas-x",frame%2?"-100%":"0%");
-  mob.style.setProperty("--atlas-y",frame>=2?"-100%":"0%");
-  const {scale,anchor,shift}=poseRegistration(creature?.id??0,frame);
+  const id=creature?.id??0,[cols,rows]=atlasGrid(id);
+  mob.style.setProperty("--atlas-cols",cols*100+"%");
+  mob.style.setProperty("--atlas-rows",rows*100+"%");
+  mob.style.setProperty("--atlas-x",-(frame%cols)*100+"%");
+  mob.style.setProperty("--atlas-y",-Math.floor(frame/cols)*100+"%");
+  const {scale,anchor,shift}=bossRegistration(id,frame);
   mob.style.setProperty("--pose-scale",scale);
   mob.style.setProperty("--pose-anchor",anchor*100+"%");
   mob.style.setProperty("--pose-shift",shift*100+"%");
@@ -208,16 +213,30 @@ function clearEnemyMotion(blend=true) {
   clearRecoil();changePose(0,blend);
   if(!blend)stopPoseBlend();
 }
+function bossRegistration(id,frame){
+  return detailedBoss(id)?{scale:1,anchor:.5,shift:0}:poseRegistration(id,frame);
+}
+function sizeCreature(){
+  if(!creature||!battleGeometry||!unit)return;
+  const [aw,ah]=bossAtlasInfo[creature.id]??atlasInfo[creature.id];
+  const aspect=aw/ah,air=motion[creature.id].air;
+  const {ground:floor,hudTop,hudHeight}=battleGeometry;
+  const room=Math.max(16,floor-hudTop-hudHeight-8-(air?unit*.17:0));
+  const size=detailedBoss(creature.id)?
+    Math.min(creature.height*1.22,room/unit,scene.clientWidth*.56/(unit*aspect)):creature.height;
+  ground.style.setProperty("--enemy-scale",size);
+  ground.style.setProperty("--enemy-aspect",aspect);
+}
 function displayMonster(next,img,delay) {
   clearEnemyMotion(false);
   creature=next;
-  const style=motion[next.id], [aw,ah]=atlasInfo[next.id];
+  const style=motion[next.id];
   foe.dataset.motion=next.style;
   foe.dataset.species=next.id;
   foe.dataset.evolution=next.evolution;
+  foe.dataset.detailed=String(detailedBoss(next.id));
   foe.dataset.airborne=String(style.air);
-  ground.style.setProperty("--enemy-scale",next.height);
-  ground.style.setProperty("--enemy-aspect",aw/ah);
+  sizeCreature();
   mob.style.setProperty("--hue",next.hue+"deg");
   mob.style.setProperty("--saturation",next.evolution?1.18:1);
   // A true flying creature has a permanent altitude and a separate floor shadow.
@@ -248,6 +267,13 @@ function requestAtlas() {
   }).catch(()=>{if(token===atlasGeneration)retryAt=Date.now()+1800;})
     .finally(()=>{if(token===atlasGeneration)pendingAtlas=null;});
 }
+// Alternate original breathing poses while the boss is at rest.
+setInterval(()=>{
+  if(!creature||!detailedBoss(creature.id)||!monsterReady()||calm||reduced.matches||
+    document.hidden||document.querySelector("main").hidden||document.querySelector("dialog")?.open||
+    enemyMotion||recoilMotion||(currentFrame!==0&&currentFrame!==4))return;
+  changePose(currentFrame===4?0:4);
+},1150);
 export function setMonster(next,delay=null) {
   if(targetCreature===next&&pendingAtlas){targetArrival=delay;return;}
   targetCreature=next;targetArrival=delay;atlasGeneration++;retryAt=0;pendingAtlas=null;
@@ -505,7 +531,7 @@ export function enemyHit(i, { amount, ko, victim }) {
   if (calm) return;
   poseTimer.forEach(clearTimeout);poseTimer=[];
   const from=getComputedStyle(mob).transform;
-  enemyMotion?.cancel();changePose(2);
+  enemyMotion?.cancel();changePose(detailedBoss(creature?.id)?5:2);
   enemyMotion=mob.animate([{transform:from,offset:0},{transform:"none",offset:1}],{duration:390,easing:"cubic-bezier(.2,.8,.25,1)"});
   poseTimer.push(setTimeout(()=>changePose(0),180),setTimeout(()=>{clearEnemyMotion()},390));
   endAttack(victim??partyLeader);
@@ -549,8 +575,8 @@ export function vanish(text, delay = 0, boss = false) {
   tex.height = Math.max(1, Math.round((size * r.height) / r.width));
   const c = tex.getContext("2d", { willReadFrequently: true });
   if(creature?.hue)c.filter="hue-rotate("+creature.hue+"deg) saturate(1.18)";
-  const cellW=atlas.naturalWidth/2,cellH=atlas.naturalHeight/2;
-  c.drawImage(atlas,cellW,cellH,cellW,cellH,0,0,size,tex.height);
+  const [cols,rows]=atlasGrid(creature.id),cellW=atlas.naturalWidth/cols,cellH=atlas.naturalHeight/rows;
+  c.drawImage(atlas,(3%cols)*cellW,Math.floor(3/cols)*cellH,cellW,cellH,0,0,size,tex.height);
   const data = c.getImageData(0, 0, size, tex.height).data;
   const life = boss ? 610 : 455;
   const seeds = Array.from(

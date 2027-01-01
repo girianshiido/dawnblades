@@ -55,3 +55,21 @@ test("Wyvern and Treant poses preserve their normal size and planted rear suppor
   for(let id=0;id<30;id++)if(id!==25&&id!==26)for(let f=0;f<4;f++)
     assert.deepEqual(poseRegistration(id,f),{scale:1,anchor:.5,shift:0});
 });
+
+test("all seven boss species have distinct six-pose art and detail images",async()=>{
+ const {bossAtlasInfo,atlasGrid,detailedBoss,bossAtlasSource}=await import("./boss-art.js");
+ assert.deepEqual(Object.keys(bossAtlasInfo).map(Number),[5,11,22,25,27,28,29]);
+ for(let id=0;id<species.length;id++){
+  const isBoss=detailedBoss(id);
+  assert.deepEqual(atlasGrid(id),isBoss?[3,2]:[2,2]);
+  assert.equal(bossAtlasSource(id),"art/"+(isBoss?"boss":"anim")+id+".webp");
+  if(!isBoss)continue;
+  assert.ok(bossAtlasInfo[id].every(n=>Number.isSafeInteger(n)&&n>0));
+  for(const name of ["boss","bossface"]){
+   const f=readFileSync(new URL("./art/"+name+id+".webp",import.meta.url));
+   assert.equal(f.subarray(0,4).toString(),"RIFF");
+   assert.equal(f.subarray(8,12).toString(),"WEBP");
+   assert.ok(f.length>10000);
+  }
+ }
+});
