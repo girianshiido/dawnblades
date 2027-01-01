@@ -1,5 +1,6 @@
 import {atlasInfo,motion,camera,poseRegistration} from "./battle-art.js";
 import {realms} from "./bestiary.js";
+import {heroFrame,heroTrajectory} from "./combat-presentation.js";
 import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
 const $ = (q) => document.querySelector(q);
@@ -25,6 +26,13 @@ const sheets = colors.slice(0, 3).map((_, i) => {
   return img;
 });
 const tau = Math.PI * 2;
+// A reusable, single-cell canvas blends the outgoing monster pose without
+// duplicating image downloads or stretching its registered dimensions.
+const poseGhost=document.createElement("canvas");
+poseGhost.className="pose-ghost";poseGhost.hidden=true;poseGhost.setAttribute("aria-hidden","true");
+mob.append(poseGhost);
+const ghostCtx=poseGhost.getContext("2d");
+let poseFade=null,frameFade=null;
 const bound = (v) => Math.min(1, Math.max(0, v));
 const ease = (t) => 1 - (1 - bound(t)) ** 3;
 const scene = $("#scene"), ground=$("#ground"), sky=$("#sky");
@@ -157,7 +165,31 @@ function resize() {
   attacks.forEach((_,i)=>endAttack(i));
 }
 new ResizeObserver(resize).observe(canvas);
-function changePose(frame) {
+function stopPoseBlend(){
+  poseFade?.cancel();frameFade?.cancel();poseFade=frameFade=null;
+  poseGhost.hidden=true;
+}
+function changePose(frame,blend=true) {
+  const previous=currentFrame;
+  if(frame!==previous){
+    stopPoseBlend();
+    if(blend&&!calm&&!reduced.matches&&activeAtlas?.naturalWidth&&creature){
+      const cw=activeAtlas.naturalWidth/2,ch=activeAtlas.naturalHeight/2;
+      if(poseGhost.width!==cw)poseGhost.width=cw;
+      if(poseGhost.height!==ch)poseGhost.height=ch;
+      ghostCtx.clearRect(0,0,cw,ch);
+      ghostCtx.drawImage(activeAtlas,(previous%2)*cw,Math.floor(previous/2)*ch,cw,ch,0,0,cw,ch);
+      const old=poseRegistration(creature.id,previous);
+      poseGhost.style.transformOrigin=old.anchor*100+"% 99%";
+      poseGhost.style.transform="translateX("+old.shift*100+"%) scale("+old.scale+")";
+      poseGhost.hidden=false;
+      const duration=frame===2?65:frame===3?55:105;
+      const fade=poseGhost.animate([{opacity:.95},{opacity:0}],{duration,easing:"ease-out"});
+      poseFade=fade;
+      frameFade=monsterFrame.animate([{opacity:.5},{opacity:1}],{duration,easing:"ease-out"});
+      fade.onfinish=()=>{if(poseFade===fade){poseGhost.hidden=true;poseFade=null;}};
+    }
+  }
   currentFrame=frame;
   mob.dataset.pose=frame;
   mob.style.setProperty("--atlas-x",frame%2?"-100%":"0%");
@@ -170,13 +202,14 @@ function changePose(frame) {
 function clearRecoil(){
   clearTimeout(recoilTimer);recoilMotion?.cancel();recoilMotion=null;
 }
-function clearEnemyMotion() {
+function clearEnemyMotion(blend=true) {
   poseTimer.forEach(clearTimeout);poseTimer=[];
   enemyMotion?.cancel();enemyMotion=null;
-  clearRecoil();changePose(0);
+  clearRecoil();changePose(0,blend);
+  if(!blend)stopPoseBlend();
 }
 function displayMonster(next,img,delay) {
-  clearEnemyMotion();
+  clearEnemyMotion(false);
   creature=next;
   const style=motion[next.id], [aw,ah]=atlasInfo[next.id];
   foe.dataset.motion=next.style;
@@ -200,8 +233,8 @@ function displayMonster(next,img,delay) {
     monsterFrame.replaceChildren(img);activeAtlas=img;
   }
   foe.classList.remove("loading");
-  changePose(0);
-  if(delay!==null)enter(delay);
+  changePose(0,false);
+  if(delay!==null)enter(delay,foe.classList.contains("boss"));
 }
 function requestAtlas() {
   const next=targetCreature,token=atlasGeneration;
@@ -235,7 +268,7 @@ export function cancelMonsterRequest() {
 export function resetEffects() {
   particles = [];
   attacks.forEach((_,i)=>endAttack(i));
-  clearEnemyMotion();
+  clearEnemyMotion(false);
   foe.getAnimations().forEach((a) => a.cancel());
   actors.forEach(a=>a.getAnimations().forEach(anim=>anim.cancel()));
   ctx.clearRect(0, 0, w, h);
@@ -250,10 +283,10 @@ function enqueue(p) {
 }
 function label(text, x, y, t, color, small = false) {
   if (!text) return;
-  if (calm)
-    particles = particles.filter(
-      (p) => p.kind !== "label" || p.small !== small,
-    );
+  // Only the latest two hit numbers per side; rapid tap spam stays legible.
+  const side=x<w*.5?0:1;
+  const labels=particles.filter(p=>p.kind==="label"&&p.side===side&&p.small===small);
+  if(labels.length>=(calm?1:2))particles=particles.filter(p=>p!==labels[0]);
   enqueue({
     kind: "label",
     text,
@@ -261,8 +294,8 @@ function label(text, x, y, t, color, small = false) {
     y,
     t,
     color,
-    small,
-    life: small ? 920 : 645,
+    small,side,
+    life: small ? 720 : 520,
   });
 }
 const center = () => {
@@ -281,34 +314,42 @@ const centerX = [
   [215, 230, 240, 190, 224, 220],
 ];
 function pose(t) {
-  // The actual actor advances; other recruited heroes remain on the field.
   for(let i=0;i<3;i++){
     const attack=attacks[i];
     if(!attack)continue;
-    const {start,duration,finisher}=attack, sheet=sheets[i], a=relativeRect(actors[i]);
-    const u=(t-start)/duration;
-    if(u>=1||!sheet.naturalWidth||actors[i].hidden||actors[i].classList.contains("ko")){endAttack(i);continue;}
+    const {start,duration,finisher,a,dash}=attack,sheet=sheets[i];
+    const u=(t-start)/duration,actor=actors[i],idle=actor.querySelector("img");
+    if(u>=1||!sheet.naturalWidth||actor.hidden||actor.classList.contains("ko")){endAttack(i);continue;}
     if(u<0)continue;
-    actors[i].classList.add("acting");
-    actors[i].querySelector("img").style.visibility="hidden";
-    const frame=u<.115?0:u<.234?1:u<.35?2:u<.55?3:u<.71?4:5;
-    const target=center();
-    // Kael rushes into melee, while Mira and Syl step out of formation to cast.
-    const near=target.r.left-a.left-a.width*.45;
-    const dash=i===0?Math.max(0,near-a.height*.07):Math.min(a.height*.40,Math.max(0,near-a.height*.32));
-    const windup=u<.13?-.05*a.height*Math.sin(u/.13*Math.PI):0;
-    const run=ease((u-.17)/.23)*(1-ease((u-.63)/.37));
-    const jump=i===0?Math.sin(bound((u-.16)/.27)*Math.PI)*a.height*.11:0;
-    const size=a.height*[1.22,1.22,1.15][i];
-    const anchorX=a.left+a.width/2+run*dash+windup,anchorY=a.bottom;
-    const x=anchorX-size*centerX[i][frame]/512,y=anchorY-size*feet[i][frame]/512-jump;
-    ctx.save();ctx.globalAlpha=.7-jump/a.height;
+    if(!actor.classList.contains("acting")){
+      actor.classList.add("acting");idle.style.visibility="hidden";
+    }
+    const {from,to,mix}=heroFrame(u),path=heroTrajectory(i,u);
+    const jump=path.lift*a.height,size=a.height*[1.22,1.22,1.15][i];
+    const anchorX=a.left+a.width/2+path.x*dash,anchorY=a.bottom;
+    // The shadow follows the actual feet, including the return to formation.
+    ctx.save();ctx.globalAlpha=.72-jump/a.height;
     const shadow=ctx.createRadialGradient(anchorX,anchorY,0,anchorX,anchorY,a.width*.42);
     shadow.addColorStop(0,"#17101bbb");shadow.addColorStop(1,"#17101b00");
     ctx.fillStyle=shadow;ctx.beginPath();ctx.ellipse(anchorX,anchorY,a.width*.42,a.height*.041,0,0,tau);ctx.fill();ctx.restore();
-    const stamp=dx=>ctx.drawImage(sheet,(frame%3)*512,Math.floor(frame/3)*512,512,512,x+dx,y,size,size);
-    if(finisher&&frame>=2&&frame<=4){ctx.save();ctx.globalAlpha=.17;stamp(-a.height*.16);ctx.globalAlpha=.31;stamp(-a.height*.085);ctx.restore();}
-    stamp(0);
+    const stamp=(frame,dx=0,alpha=1)=>{
+      if(alpha<=.005)return;
+      ctx.save();ctx.globalAlpha=alpha;
+      if(frame===-1){
+        if(idle.naturalWidth)ctx.drawImage(idle,anchorX-a.width*.5+dx,anchorY-a.height-jump,a.width,a.height);
+      }else{
+        const x=anchorX-size*centerX[i][frame]/512+dx,y=anchorY-size*feet[i][frame]/512-jump;
+        ctx.drawImage(sheet,(frame%3)*512,Math.floor(frame/3)*512,512,512,x,y,size,size);
+      }
+      ctx.restore();
+    };
+    // Two faint afterimages only on the rapid outward movement, never idle.
+    if(i===0&&u>.20&&u<.52){
+      const trail=Math.sin(Math.PI*(u-.20)/.32);
+      stamp(to,-a.height*.20,.10*trail*(finisher?1.6:1));
+      stamp(to,-a.height*.10,.19*trail*(finisher?1.6:1));
+    }
+    stamp(from,0,1-mix);stamp(to,0,mix);
   }
 }
 function spark(x, y, t, color, scale = 1) {
@@ -334,12 +375,11 @@ export function windup(i, finisher, manual, deadline) {
     now = performance.now();
   const color = colors[i],
     active = attack && now - attack.start < attack.duration;
-  const duration = manual ? (finisher ? 510 : 375) : 540;
-  const canPose =
-    !active ||
-    (manual && !attack.manual) ||
-    (manual && finisher && now - attack.start > 115) ||
-    (manual && now - attack.start > attack.duration * 0.62);
+  const duration = manual ? (finisher ? 570 : 460) : 590;
+  // Rapid input may add real contacts, but must not repeatedly restart a
+  // half-finished animation (the primary source of visual twitching).
+  const canPose = !active;
+  if(active&&finisher)attack.finisher=true;
   const delay =
     deadline ?? (canPose ? duration * 0.36 + (i === 0 ? 15 : 80) : 70);
   if (canPose && sheets[i].naturalWidth) {
@@ -349,6 +389,9 @@ export function windup(i, finisher, manual, deadline) {
       duration,
       finisher,
       manual,
+      a,
+      dash:i===0?Math.max(0,center().r.left-a.left-a.width*.48-a.height*.10):
+        Math.min(a.height*(i===1?.37:.25),Math.max(0,center().r.left-a.left-a.width*.32)),
     };
   }
   enqueue({ kind: "wind", t: now, life: delay + 10, x, y });
@@ -386,13 +429,15 @@ export function strikeFx(i, text, finisher, manual) {
   );
   if (calm) return;
   if(!enemyMotion){
+    const from=getComputedStyle(mob).transform;
     clearRecoil();changePose(3);
     const recoil=motion[creature?.id??0].recoil*r.width;
     recoilMotion=mob.animate([
-      {transform:"translateX("+Math.max(3,recoil)+"px)",opacity:.78},
-      {transform:"none",opacity:1}
-    ],{duration:165,easing:"ease-out"});
-    recoilTimer=setTimeout(()=>{if(!enemyMotion){clearRecoil();changePose(0);}},165);
+      {transform:from,offset:0},
+      {transform:"translateX("+Math.max(3,recoil)+"px) scale(.99,.97)",offset:.22,easing:"cubic-bezier(.16,1,.3,1)"},
+      {transform:"none",offset:1}
+    ],{duration:230,easing:"ease-out"});
+    recoilTimer=setTimeout(()=>{if(!enemyMotion){clearRecoil();changePose(0);}},230);
   }else{
     // Do not cancel the visible enemy warning merely because a hero lands a hit.
     foe.animate([{filter:"brightness(1.8)"},{filter:"none"}],{duration:140});
@@ -408,7 +453,7 @@ export function strikeFx(i, text, finisher, manual) {
     color,
     size: Math.min(r.width * 0.76, h * 0.18) * (finisher ? 1.32 : 1),
   });
-  for (let n = 0; n < (finisher ? 15 : manual ? 7 : 4); n++)
+  for (let n = 0; n < (finisher ? 12 : manual ? 5 : 3); n++)
     spark(x, y, t, color, finisher ? 1.35 : 1);
 }
 const enemyColors = [
@@ -421,7 +466,8 @@ const enemyColors = [
 ];
 export function enemyCast(i, ms) {
   if(calm || !creature) return;
-  clearEnemyMotion();
+  const from=getComputedStyle(mob).transform;
+  clearEnemyMotion(false);
   const {x:sx,y:sy,r}=center(), a=relativeRect(actors[partyLeader]), art=motion[creature.id];
   const target=a.left+a.width*.55;
   const reach=Math.min(r.width*.85,Math.max(8,sx-target-r.width*.31))*art.reach;
@@ -429,15 +475,17 @@ export function enemyCast(i, ms) {
   changePose(1);
   // The illustrated limbs/weapon change pose; a separately tuned trajectory
   // supplies the weight, leap, swipe or recoil appropriate to this species.
-  const windup="translateX("+Math.min(r.width*.08,14)+"px) rotate("+(-art.slash*.45)+"deg)";
+  const windup="translateX("+Math.min(r.width*.08,14)+"px) rotate("+(-art.slash*.40)+"deg) scale(1.015,.975)";
+  const advance="translate("+(-reach*.45)+"px,"+(-lift*.78)+"px) rotate("+art.slash*.45+"deg)";
   const contact="translate("+(-reach)+"px,"+(-lift)+"px) rotate("+art.slash+"deg)";
   enemyMotion=mob.animate([
-    {transform:"none",offset:0},
-    {transform:windup,offset:.48},
-    {transform:contact,offset:.96},
+    {transform:from,offset:0,easing:"cubic-bezier(.22,.61,.36,1)"},
+    {transform:windup,offset:.52,easing:"cubic-bezier(.65,0,.8,.5)"},
+    {transform:advance,offset:.76,easing:"cubic-bezier(.15,.83,.3,1)"},
+    {transform:contact,offset:.98},
     {transform:contact,offset:1}
-  ],{duration:Math.max(50,ms),fill:"forwards",easing:"ease-in-out"});
-  poseTimer.push(setTimeout(()=>changePose(2),Math.max(0,ms*.68)));
+  ],{duration:Math.max(50,ms),fill:"forwards"});
+  poseTimer.push(setTimeout(()=>changePose(2),Math.max(0,ms*.66)));
   if(art.ranged)poseTimer.push(setTimeout(()=>{
     // The chosen leader can change during the anticipation.
     const b=relativeRect(actors[partyLeader]),x=b.left+b.width*.55,y=b.top+b.height*.46;
@@ -453,13 +501,13 @@ export function enemyHit(i, { amount, ko, victim }) {
   const actor=actors[victim??partyLeader],a=relativeRect(actor),
     x=a.left+a.width*.55,y=a.top+a.height*.43,t=performance.now();
   const color=enemyColors[i];
-  label("−"+amount+" HP"+(ko?" · KO":""),x,y,t, "#ffb0a4");
+  label("−"+amount,x,y,t, "#ffb0a4");
   if (calm) return;
   poseTimer.forEach(clearTimeout);poseTimer=[];
   const from=getComputedStyle(mob).transform;
   enemyMotion?.cancel();changePose(2);
-  enemyMotion=mob.animate([{transform:from},{transform:"none"}],{duration:300,easing:"ease-out"});
-  poseTimer.push(setTimeout(()=>changePose(0),100),setTimeout(()=>{clearEnemyMotion()},300));
+  enemyMotion=mob.animate([{transform:from,offset:0},{transform:"none",offset:1}],{duration:390,easing:"cubic-bezier(.2,.8,.25,1)"});
+  poseTimer.push(setTimeout(()=>changePose(0),180),setTimeout(()=>{clearEnemyMotion()},390));
   endAttack(victim??partyLeader);
   const push=i===4?-.15:-.08;
   actor.animate([
@@ -489,9 +537,10 @@ export function vanish(text, delay = 0, boss = false) {
   const origin = center(), t = performance.now() + delay;
   label(text, origin.x - origin.r.width * 0.33, origin.y - origin.r.height * 0.27, t + 65, "#ffec92", true);
   if (calm || !creature || !monsterReady()) return;
+  stopPoseBlend();
   const atlas=activeAtlas;
   if(!atlas?.complete||!atlas.naturalWidth)return;
-  changePose(3);
+  changePose(3,false);
   // Capture the same enlarged, foot-anchored cell that the player sees.
   const r=relativeRect(monsterFrame),x=r.left+r.width/2,y=r.top+r.height/2;
   const tex = document.createElement("canvas"),
@@ -557,20 +606,15 @@ export function vanish(text, delay = 0, boss = false) {
       });
   }
 }
-export function enter(delay) {
+export function enter(delay=0,boss=false) {
   if (calm) return;
   foe.getAnimations().forEach((a) => a.cancel());
   foe.animate(
     [
-      { opacity: 0, translate: "-36% -9%" },
-      { opacity: 1, translate: "-50% 0" },
+      {opacity:boss?.06:.30,translate:"-44% -4%",filter:"brightness(1.18)"},
+      {opacity:1,translate:"-50% 0",filter:"brightness(1)"}
     ],
-    {
-      duration: 285,
-      delay: delay + 320,
-      fill: "backwards",
-      easing: "ease-out",
-    },
+    {duration:boss?650:240,delay:Math.min(160,Math.max(0,delay)),fill:"backwards",easing:"cubic-bezier(.18,.75,.22,1)"}
   );
 }
 function dissolve(p, u) {
@@ -597,42 +641,35 @@ function dissolve(p, u) {
   ctx.clip();
   ctx.drawImage(tex, -r.width / 2, -r.height / 2, r.width, r.height);
 }
-function impact(p, u) {
-  const r = p.size;
-  ctx.globalAlpha = 1 - u * u;
-  ctx.globalCompositeOperation = "lighter";
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
-  g.addColorStop(0, "#fff");
-  g.addColorStop(0.22, p.color + "cc");
-  g.addColorStop(1, p.color + "00");
-  ctx.fillStyle = g;
-  ctx.fillRect(-r, -r, r * 2, r * 2);
-  ctx.strokeStyle = p.color;
-  ctx.lineWidth = (1 - u) * 5;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * ease(u), 0, tau);
-  ctx.stroke();
-  ctx.fillStyle = "white";
-  ctx.rotate(-0.78);
-  if (p.i === 0) {
-    ctx.scale(ease(u * 4), 1);
-    ctx.translate(0, r * (u - 0.5) * 0.24);
-    for (let k = 0; k < (p.finisher ? 2 : 1); k++) {
-      ctx.rotate(Math.PI / 2);
-      ctx.beginPath();
-      ctx.moveTo(-r * 1.52, 0);
-      ctx.quadraticCurveTo(0, r * 0.5, r * 1.52, -r * 0.25);
-      ctx.quadraticCurveTo(0, r * 0.12, -r * 1.52, 0);
-      ctx.fill();
+function impact(p,u){
+  const r=p.size,fade=(1-u)**1.35;
+  ctx.globalAlpha=fade;ctx.globalCompositeOperation="lighter";
+  const glow=ctx.createRadialGradient(0,0,0,0,0,r*.85);
+  glow.addColorStop(0,"#ffffffe0");glow.addColorStop(.24,p.color+"a0");glow.addColorStop(1,p.color+"00");
+  ctx.fillStyle=glow;ctx.fillRect(-r,-r,r*2,r*2);
+  if(p.i===0){
+    // Curved luminous blade trail, tapering from bright edge to warm afterglow.
+    ctx.rotate(-.8+u*.36);const a=r*(.62+.58*ease(u));
+    for(let k=0;k<(p.finisher?2:1);k++){
+      ctx.save();if(k)ctx.rotate(Math.PI*.64);
+      ctx.beginPath();ctx.moveTo(-a*1.1,a*.22);
+      ctx.quadraticCurveTo(-a*.18,-a*.76,a*1.18,-a*.30);
+      ctx.quadraticCurveTo(-a*.02,-a*.40,-a*1.1,a*.22);
+      ctx.closePath();ctx.fillStyle=p.color;ctx.fill();
+      ctx.beginPath();ctx.moveTo(-a*.92,a*.12);ctx.quadraticCurveTo(-a*.1,-a*.72,a*1.12,-a*.29);
+      ctx.strokeStyle="#fff6da";ctx.lineWidth=Math.max(.7,r*.034*fade);ctx.stroke();ctx.restore();
     }
-  } else {
-    ctx.rotate(3 * u);
-    star(r * (1 - u) * 0.73);
-    if (p.i === 1)
-      for (let k = 0; k < 8; k++) {
-        ctx.rotate(tau / 8);
-        ctx.fillRect(-1.5, r * ease(u) * 0.6, 3, r * 0.44);
-      }
+  }else if(p.i===1){
+    const a=r*(.28+ease(u)*.9);ctx.rotate(u*.8);
+    ctx.strokeStyle=p.color;ctx.lineWidth=Math.max(.6,r*.027*fade);
+    ctx.beginPath();ctx.arc(0,0,a,0,tau);ctx.stroke();
+    ctx.beginPath();ctx.arc(0,0,a*.76,0,tau);ctx.stroke();
+    for(let k=0;k<6;k++){ctx.rotate(tau/6);ctx.beginPath();ctx.moveTo(0,-a*.86);ctx.lineTo(a*.10,-a);ctx.lineTo(0,-a*1.09);ctx.lineTo(-a*.10,-a);ctx.closePath();ctx.stroke();}
+    ctx.fillStyle="#fff";star(r*.24*(1-u));
+  }else{
+    ctx.rotate(-.18+u*.2);ctx.strokeStyle=p.color;ctx.lineWidth=Math.max(1,r*.07*fade);
+    for(let k=0;k<(p.finisher?3:1);k++){ctx.beginPath();ctx.moveTo(-r*.9,-r*.19*k);ctx.lineTo(r*.7+r*.3*u,r*.06*k);ctx.stroke();}
+    ctx.fillStyle="#fff";star(r*.25*(1-u));
   }
 }
 function draw(t) {
@@ -648,7 +685,7 @@ function draw(t) {
     if (p.kind === "vanish") dissolve(p, u);
     else if (p.kind === "impact") impact(p, u);
     else if (p.kind === "label") {
-      const size = Math.max(18, Math.min(35, w * 0.029)) * (p.small ? 0.79 : 1);
+      const size = Math.max(15, Math.min(28, w * 0.024)) * (p.small ? 0.85 : 1);
       ctx.font = size + "px Nunito";
       ctx.textAlign = "center";
       ctx.lineJoin = "round";
@@ -721,6 +758,17 @@ const music=$("#theme"), tracks={title:"title",journey:"journey",battle:"battle"
 const cues=["sword","star","claw","parry","vanish","coin","surge","roar"];
 const buffers=new Map(), pendingAudio=new Map(), voices=new Set();
 let audioEnabled=false,musicLevel=0,wanted="title",current="title",trackTimer,fadeTimer;
+let battleStarted=null,battleWarm=false;
+music.addEventListener("playing",()=>{if(current==="battle"&&battleStarted===null)battleStarted=performance.now();});
+export function bossMusicReady(){
+  return !audioEnabled||!musicLevel||(current==="battle"&&!music.paused&&!music.seeking&&music.readyState>=2&&music.currentTime>.04&&music.volume>=musicLevel*.24);
+}
+function warmBattle(){
+  if(battleWarm)return;
+  battleWarm=true;
+  // Prime the browser's HTTP/PWA cache without an additional audible player.
+  fetch("audio/battle.mp3",{cache:"force-cache"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>{battleWarm=false;});
+}
 let lastCue=0;
 function playMusic(){
   if(audioEnabled&&musicLevel>0&&music.paused)music.play().catch(()=>{});
@@ -729,23 +777,32 @@ function musicVol(v){music.volume=Math.max(0,Math.min(1,v));}
 function transition(track){
   clearInterval(fadeTimer);
   if(current===track){musicVol(musicLevel);playMusic();return;}
-  if(!audioEnabled||!musicLevel){
-    current=track;music.src="audio/"+tracks[track]+".mp3";musicVol(musicLevel);return;
-  }
-  const startLevel=music.volume;
+  const swap=()=>{
+    current=track;if(track==="battle")battleStarted=null;
+    music.src="audio/"+tracks[track]+".mp3";
+    musicVol(0);
+    if(!audioEnabled||!musicLevel)return;
+    playMusic();let enter=0;
+    fadeTimer=setInterval(()=>{musicVol(musicLevel*Math.min(1,++enter/7));if(enter>=7)clearInterval(fadeTimer);},25);
+  };
+  if(!audioEnabled||!musicLevel){swap();return;}
+  // Boss playback begins immediately; the tiny crossfade is not a combat delay.
+  const startLevel=music.volume,steps=track==="battle"?3:6;
   let step=0;
   fadeTimer=setInterval(()=>{
-    if(++step<6){musicVol(startLevel*(1-step/6));return;}
-    clearInterval(fadeTimer);current=track;music.src="audio/"+tracks[track]+".mp3";musicVol(0);
-    playMusic();let enter=0;
-    fadeTimer=setInterval(()=>{musicVol(musicLevel*Math.min(1,++enter/8));if(enter>=8)clearInterval(fadeTimer);},40);
-  },40);
+    if(++step<steps){musicVol(startLevel*(1-step/steps));return;}
+    clearInterval(fadeTimer);swap();
+  },25);
 }
 export function setMusicScene(track){
   if(!tracks[track]||wanted===track)return;
   wanted=track;clearTimeout(trackTimer);
-  // Very short boss encounters should not cause musical stuttering.
-  trackTimer=setTimeout(()=>transition(wanted),track==="battle"?1600:track==="journey"?500:0);
+  // A defeated boss's theme gets an audible tail. Consecutive fast bosses
+  // share the ongoing battle track instead of restarting its first bar.
+  if(track==="battle"){transition(track);return;}
+  const linger=track==="journey"&&current==="battle"?
+    Math.max(900,battleStarted===null?1500:4000-(performance.now()-battleStarted)):0;
+  trackTimer=setTimeout(()=>transition(wanted),linger);
 }
 function getBuffer(name){
   if(buffers.has(name))return Promise.resolve(buffers.get(name));
@@ -766,7 +823,7 @@ export function configure(s,active){
   musicLevel=audioEnabled?s.music*.80:0;
   volume=audioEnabled?s.effects:0;
   musicVol(musicLevel);
-  if(audioEnabled&&musicLevel)playMusic();
+  if(audioEnabled&&musicLevel){warmBattle();playMusic();}
   else music.pause();
   if(!volume)for(const voice of voices){try{voice.stop();}catch{}}
   if(active&&volume){

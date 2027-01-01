@@ -912,3 +912,18 @@ test("Living Echo shows the actual carried-record production and gains 15 percen
   }
   assert.equal(E.stats(s).ps,E.stats(s).passive+E.stats(s).ghost);
 });
+
+test("visible combat stops overkill at every boss boundary and preserves queued strikes during the intro",()=>{
+  const s=E.fresh();s.kills=s.record=s.runRecord=4;
+  const policy={bossBoundaries:true,shouldPause:()=>E.spirit(s)===5};
+  const hit={hero:0,amount:1e12,finisher:false,note:0};
+  E.queueStrike(s,hit,0);E.queueStrike(s,hit,0);
+  E.tick(s,.03,undefined,undefined,false,policy);
+  assert.equal(s.kills,5);
+  assert.equal(s.progress,0);
+  assert.equal(s.queuedHits.length,1);
+  E.tick(s,.03,undefined,undefined,false,{bossBoundaries:true,shouldPause:()=>false});
+  assert.equal(s.kills,6);
+  assert.equal(s.queuedHits.length,0);
+  assert(E.valid(s));
+});

@@ -750,7 +750,7 @@ function resetFoe(s) {
 export const damageMultiplier = (s, piercing = false, hero=3) =>
   familiarRoad(s) * (enemyKind(s)==="armour" && !piercing && !s.exposed ? .55-.04*monster(s).evolution : 1) *
   (enemyKind(s)==="spectre" && !piercing && hero!==3 && s.lastAttacker===hero ? Math.max(.45,1-(.15+.04*monster(s).evolution)*(s.repeats+1)) : 1);
-function damage(s, amount, st, piercing = false, hero=3) {
+function damage(s, amount, st, piercing = false, hero=3, presentation) {
   let loot = 0,
     dealt = 0;
   // Convert the remaining raw damage separately for each enemy. Familiar
@@ -798,6 +798,10 @@ function damage(s, amount, st, piercing = false, hero=3) {
     s.kills++;
     s.runRecord=Math.max(s.runRecord,s.kills);
     s.record = Math.max(s.record,s.kills);
+    // In the visible game a boss must be encountered, never erased by spillover
+    // from the preceding foe. Boss victory also gets its own visible transition.
+    // Headless economic simulation may still use the original unbounded spill.
+    if(presentation?.bossBoundaries && (dragon || spirit(s)===5))break;
   }
   // At astronomical values limit work per impact, not the total number of fights.
   // HP plateaus beyond the safe exponential range; rewards and encounters continue.
@@ -823,7 +827,7 @@ export const incomingDamage = (s) =>
     1,
     Math.round(strength(s) * (island(s) === 2 ? 1.2 : 1) * (s.ward ? 0.5 : 1)),
   );
-export function guard(s) {
+export function guard(s,presentation) {
   if (down(s) || s.guardCD > 1e-8) return null;
   s.guardCD = guardCooldown(s);
   if (!canCounter(s)) return { kind: "early" };
@@ -847,7 +851,7 @@ export function guard(s) {
   s.focus += 0.18;
   s.pendingPower = cap(s.pendingPower + 0.18 * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
-  const result = damage(s, st.tap * 1.8 + burst, st, true,s.leader);
+  const result = damage(s, st.tap * 1.8 + burst, st, true,s.leader,presentation);
   return { kind: "perfect", hero: s.leader, counter: true, burst, ...result };
 }
 export const period = (s) =>
@@ -894,7 +898,7 @@ export const boostLock=s=>Math.max(overdriveLock,boostDuration(s));
 export function addCharge(s, amount) {
   if (s.boost <= 0 && !down(s)) s.charge = Math.min(100, s.charge + amount);
 }
-export function land(s, hit) {
+export function land(s, hit,presentation) {
   if (!hit || defeated(s) || !standing(s, hit.hero)) return null;
   const st = stats(s);
   const rhythm=s.focusCD<=1e-8;
@@ -928,7 +932,7 @@ export function land(s, hit) {
   s.focus += added;
   s.pendingPower = cap(s.pendingPower + added * period(s) * st.ps);
   const burst = s.focus >= 1 ? discharge(s) : 0;
-  return { ...hit, burst, ...damage(s, amount + burst, st, hit.finisher,hit.hero) };
+  return { ...hit, burst, ...damage(s, amount + burst, st, hit.finisher,hit.hero,presentation) };
 }
 export function strike(s) {
   if (down(s)) {
@@ -1004,7 +1008,7 @@ function chooseForge(s) {
   if(choices.length)buy(s,choices[0].i);
 }
 // Split active time at attack, recovery, status and economy boundaries.
-export function tick(s, dt, onImpact, onEnemy, offline = false) {
+export function tick(s, dt, onImpact, onEnemy, offline = false, presentation) {
   if(offline) {elapseKO(s,dt);return 0;}
   let left = Math.min(28800, Math.max(0, dt)),
     loot = 0;
@@ -1058,14 +1062,16 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
     s.guardCD = Math.max(0, s.guardCD - step);
     s.boost = Math.max(0, s.boost - step);
     if (s.boost < epsilon) s.boost = 0;
+    let suspended=false;
     if (s.focus >= 1 - epsilon) {
       const hero=autoAttacker(s);
       s.autoHero=(hero+1)%3;
-      const result = damage(s, discharge(s), st,false,hero);
+      const result = damage(s, discharge(s), st,false,hero,presentation);
       loot += result.loot;
       onImpact?.({ ...result, hero });
+      suspended=!!presentation?.shouldPause?.();
     }
-    if (threat(s) < epsilon) {
+    if (!suspended && threat(s) < epsilon) {
       const loss = Math.min(
         s.focus,
         [0.25, 0.18, 0.55, 0.28, 0.45, 0.38][spirit(s)],
@@ -1080,10 +1086,10 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       onEnemy?.(spirit(s), loss, blow);
       if (defeated(s)) break;
     }
-    while(s.queuedHits.length && s.queuedHits[0].remaining<=epsilon && !defeated(s)) {
+    while(!suspended && s.queuedHits.length && s.queuedHits[0].remaining<=epsilon && !defeated(s)) {
       const queued=s.queuedHits.shift();
-      const landed=land(s,queued);
-      if(landed) {loot+=landed.loot;onImpact?.(landed);}
+      const landed=land(s,queued,presentation);
+      if(landed) {loot+=landed.loot;onImpact?.(landed);suspended=!!presentation?.shouldPause?.();}
     }
     s.beat += step;
     if (s.beat >= 1 - epsilon) {
@@ -1094,6 +1100,7 @@ export function tick(s, dt, onImpact, onEnemy, offline = false) {
       if(forgeAuto) chooseForge(s);
     }
     left -= step;
+    if(suspended)break;
   }
   return loot;
 }

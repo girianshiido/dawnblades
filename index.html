@@ -57,7 +57,7 @@
         </div>
         <p id="landscapeLoading" role="status" hidden>Loading battlefield…</p>
       </div>
-      <small class="version">v3.4.4</small>
+      <small class="version">v3.5.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -72,7 +72,7 @@
             >
               <span data-icon="wing"></span><b>Dawnblades</b>
             </button>
-            <button id="quickSave" data-act="quick" aria-label="Quick Save">
+            <button id="quickSave" data-act="quick" aria-label="Quick Save" title="Quick Save">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -145,11 +145,11 @@
             <small id="frontName"></small><b id="focusName">Focus</b>
             <div class="bar"><i id="focus"></i></div>
           </button>
-            <div id="health">
+            <button id="health" data-act="foeInfo" aria-label="Enemy details">
               <b id="monster"></b>
-              <div class="bar"><i id="hp"></i></div>
+              <span class="bar"><i id="hp"></i></span>
               <small id="life"></small><small id="enemyTrait"></small>
-            </div>
+            </button>
           <div id="foe" class="actor">
             <div id="mob" role="img" aria-label="King Slime"><div class="monster-frame" aria-hidden="true"></div></div>
           </div>
@@ -185,7 +185,7 @@
       </div>
       <div id="content"></div>
     </dialog>
-    <audio id="theme" src="audio/title.mp3" preload="none" loop></audio>
+    <audio id="theme" src="audio/title.mp3" preload="auto" loop></audio>
     <script type="module" src="game.js"></script>
   </body>
 </html>

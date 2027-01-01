@@ -1,6 +1,7 @@
 import * as E from "./engine.js";
 import { icon } from "./icons.js";
 import { setupPWA } from "./pwa.js";
+import {makeBossIntro} from "./combat-presentation.js";
 import {
   windup,
   enemyCast,
@@ -22,6 +23,7 @@ import {
   preloadBackdrop,
   hasBackdrop,
   setMusicScene,
+  bossMusicReady,
 } from "./stage.js";
 const $ = (q) => document.querySelector(q),
   $$ = (q) => [...document.querySelectorAll(q)];
@@ -169,7 +171,7 @@ function start() {
 }
 $$("[data-icon]").forEach((a) => (a.innerHTML = icon(a.dataset.icon)));
 $("#dust").innerHTML = Array.from(
-  { length: 35 },
+  { length: 19 },
   () =>
     '<i style="left:' +
     Math.random() * 100 +
@@ -333,12 +335,7 @@ function echoPanel() {
       row(
         title(
           "Refrain · <em>" + name + "</em>",
-          effect +
-            (s.rest.some(Boolean)
-              ? ". Allies cover missing notes until recovery."
-              : count === 1
-                ? ". Hire another hero to change the notes."
-                : ". Tap a portrait to change the order."),
+          effect+(s.rest.some(Boolean)?". Allies cover KO notes.":count===1?". Recruit to change notes.":""),
         ),
         button("guide", "All refrains"),
       ) +
@@ -381,7 +378,7 @@ function echoPanel() {
         "</p>"+
         '<div class="row refrainPreview">'+data("Output /s",'<span id="previewOutput"></span>')+
         data("Next strike",'<span id="previewStrike"></span>')+'</div>'+
-        '<p class="pass">Change a note to compare production and strike power. Auto attacks rotate through conscious heroes, independent of the leader.</p>',
+        '', 
     ) +
     block(
       title(
@@ -449,7 +446,7 @@ function prestigePanel() {
             " Light and " +
             nextDragons +
             " bosses",
-          "Each lifetime crystal increases production, even once spent. Keep your gifts, goals, records, path and refrain. Head Start gives starting levels. Forge upgrades and Boss seals reset. Saved notes return as you rehire heroes.",
+          "Keep gifts, goals and records. Forge upgrades and seals reset.",
         ),
     ) +
     "</div>"
@@ -466,6 +463,11 @@ function panel() {
   $("#panel").scrollTop = 0;
   paint();
 }
+const bossIntro=makeBossIntro();
+// Keep simulation and presentation synchronized at boss boundaries, without
+// touching stored progression or recovery timers.
+const presentation={bossBoundaries:true,shouldPause:()=>bossIntro.active||!monsterReady()};
+const combatBlocked=()=>bossIntro.active||!monsterReady();
 let arrival = null,
   lastRoster = "",
   old = -1,
@@ -478,11 +480,13 @@ function scene() {
     setBackdrop(realm.sky);
     write(
       "#stage",
-      "Stage " + progress() + "  ·  " + ((s.kills % 6) + 1) + " / 6",
+      "Stage " + progress(),
     );
-    write("#isle", realm.name + "  ›");
+    write("#isle", realm.name);
     write("#regionRule",E.regions[E.island(s)][0]);
     $("#regionRule").title=E.regions[E.island(s)][1];
+    $("#place").title=realm.name+" · "+E.regions[E.island(s)][0]+" · "+E.regions[E.island(s)][1];
+    $("#place").ariaLabel=realm.name+" · Stage "+progress()+" · Encounter "+(s.kills%6+1)+" of 6. Open region map.";
     $("#trail").innerHTML = Array.from(
       { length: 6 },
       (_, i) =>
@@ -490,14 +494,22 @@ function scene() {
         (i < s.kills % 6 ? "done" : i === s.kills % 6 ? "here" : "") +
         '"></i>',
     ).join("");
-    setMonster(creature,arrival);
-    preloadMonsters(n,creature.id);
-    $("#foe").classList.toggle("boss", k === 5);
+    const boss=k===5;
+    const debut=boss?bossIntro.enter(s.runs+":"+s.kills):false;
+    if(!boss)bossIntro.clear();
+    $("#scene").classList.toggle("boss-encounter",boss);
+    $("#foe").classList.toggle("boss",boss);
     $("#foe").classList.toggle("titan", k === 4);
-    setMusicScene(mode === "rebirth" ? "rebirth" : k === 5 ? "battle" : "journey");
+    setMusicScene(mode === "rebirth" ? "rebirth" : boss ? "battle" : "journey");
+    setMonster(creature,debut?0:arrival);
+    preloadMonsters(n,creature.id);
+    if(debut)play("enemy",5);
     arrival = null;
     old = s.kills;
   }
+  $("#scene").classList.toggle("boss-intro",bossIntro.active);
+  $("#scene").style.setProperty("--intro-progress",bossIntro.progress);
+  $("#health").classList.toggle("loading",!monsterReady());
   lead = s.leader;
   setParty(s.levels, s.rest, s.leader);
   $("#spirits").hidden = s.record < 6;
@@ -508,11 +520,12 @@ function scene() {
     $("#pet").src = $("#spirits img").src = "art/m" + (s.bond - 1) + ".webp";
   }
   const life = E.hp(s) - s.progress;
-  const warning = E.canCounter(s);
+  const warning = !combatBlocked()&&E.canCounter(s);
   $("#foe").classList.toggle("warning", warning);
   $("#health").classList.toggle("warning",warning);
   write("#monster", E.monster(s).name);
   $("#enemyTrait").title=E.enemyTrait(s);
+  $("#health").title=E.enemyTrait(s)+" · View enemy details";
   write(
     "#enemyTrait",
     !monsterReady() ? "Loading encounter…" : warning ? (E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
@@ -526,7 +539,7 @@ function scene() {
     swap = healthy() > 1;
   write("#verb", down ? "Rally" : "Strike");
   const guard = $("#guard");
-  guard.disabled = !monsterReady() || down || s.guardCD > 0.00001;
+  guard.disabled = combatBlocked() || down || s.guardCD > 0.00001;
   guard.classList.toggle("ready", warning && !guard.disabled);
   guard.classList.toggle(
     "perfect",
@@ -542,7 +555,7 @@ function scene() {
   );
   $("#guardClock").style.width =
     100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
-  $("#strike").disabled = !monsterReady();
+  $("#strike").disabled = combatBlocked();
   $("#strike").classList.toggle("rally", down);
   $("#focusHud").disabled = !swap;
   $("#focusHud").title = swap
@@ -558,7 +571,7 @@ function scene() {
     "#focusName",
     down
       ? "KO · " + clock(s.rest[E.firstBack(s)])
-      : "♥ " + hpText(lead) + " · Focus" + (swap ? " ↻" : ""),
+      : "♥ " + hpText(lead) + (s.ward?" ◆":"") + (swap ? " ↻" : ""),
   );
   $("#focusHud").ariaLabel = down
     ? "Knocked out"
@@ -573,7 +586,8 @@ function scene() {
   $("#focus").style.width = s.focus * 100 + "%";
   $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
   $("#health").ariaLabel =
-    E.monster(s).name + ", " + rate(life) + " HP left";
+    E.monster(s).name + ", " + rate(life) + " HP left. "+E.enemyTrait(s)+
+    (bossIntro.active?". Boss introduction.":". View enemy details.");
 }
 function paint() {
   const st = E.stats(s);
@@ -599,6 +613,8 @@ function paint() {
   });
   const strike = $("#strike");
   strike.classList.toggle("finish", next.finisher);
+  strike.ariaLabel=(E.down(s)?"Rally":"Strike with "+heroes[next.hero][0]+(next.finisher?", finisher":""))+" · "+amount+" Light";
+  $$(".card").forEach((card,i)=>card.classList.toggle("next-striker",i===next.hero&&!E.down(s)));
   strike.style.setProperty("--lit", colors[next.hero]);
   strike.title =
     heroes[next.hero][0] +
@@ -614,7 +630,7 @@ function paint() {
     $("#tapgain").innerHTML = amount + coin;
   $("#charge").style.width =
     (s.boost ? (100 * s.boost) / E.boostDuration(s) : s.charge) + "%";
-  $("#burst").disabled = E.down(s);
+  $("#burst").disabled = combatBlocked() || E.down(s);
   $("#burst").classList.toggle("lit", s.boost > 0 || (s.charge >= 100 && !s.boostCD));
   $("#burst").classList.toggle("cooling", !s.boost && s.boostCD > 0);
   $("#burst").title = s.boost ? "Overdrive active · no recharge" : s.boostCD ? "Cooldown · "+Math.ceil(s.boostCD)+"s · charge "+Math.floor(s.charge)+"%" : "Overdrive charge "+Math.floor(s.charge)+"%";
@@ -622,8 +638,8 @@ function paint() {
     "#boostlabel",
     s.boost
       ? "×4 · " + Math.ceil(s.boost) + "s"
-      : s.boostCD > 0 ? "Wait "+Math.ceil(s.boostCD)+"s" : s.charge >= 100
-        ? "Use ×4!"
+      : s.boostCD > 0 ? Math.ceil(s.boostCD)+"s" : s.charge >= 100
+        ? "×4"
         : "Overdrive "+Math.floor(s.charge)+"%",
   );
   $("#quests").classList.toggle(
@@ -1007,28 +1023,27 @@ function help() {
   );
 }
 function guardHit() {
-  if (entering || !playing || dialog.open || !monsterReady()) return;
+  if (entering || !playing || dialog.open || combatBlocked()) return;
   if (waitingForCounter) {
     waitingForCounter = false;
     last = Date.now();
   } else update();
-  if (!playing || !monsterReady()) return;
-  const result = E.guard(s);
+  if (!playing || combatBlocked()) return;
+  const result = E.guard(s,presentation);
   if (!result) return;
   if (result.kind === "perfect") {
     stopCast();
     enemyCasting = false;
     impact(result);
-    notice("Perfect parry · Leader healed");
+    // Guard glow, contact effect and parry cue already communicate the result.
   } else if (result.kind === "block") {
-    notice("Guard raised · Next blow halved");
     play("parry", 1);
-  } else notice("Too early · Guard cooling down");
+  }
   paint();
   save();
 }
 function hit() {
-  if (entering || !playing || dialog.open || !monsterReady()) return;
+  if (entering || !playing || dialog.open || combatBlocked()) return;
   const now = performance.now();
   if (now - taps.at(-1) < 55) return;
   if (waitingForCounter) {
@@ -1036,7 +1051,7 @@ function hit() {
     last = Date.now();
     $("#tip").classList.remove("on");
   } else update();
-  if (!playing || !monsterReady()) return;
+  if (!playing || combatBlocked()) return;
   if (E.down(s)) {
     E.rally(s);
     play("note", 1);
@@ -1054,23 +1069,15 @@ function hit() {
   E.queueStrike(s,hit,delay/1000);
   if (!delay) update();
   paint();
-  if (s.taps === 5 && s.levels[0] === 1)
-    notice("Upgrade Kael below to earn more Light");
+
 }
 function impact(hit) {
   const { hero, finisher, loot, dealt, counter, burst } = hit,
     manual = hit.amount !== undefined;
   if (!manual || burst) autoCasting = false;
-  const name = counter
-    ? "Counter "
-    : finisher
-      ? E.arts[hero][0] + " "
-      : burst
-        ? "Focus "
-        : "";
   strikeFx(
     hero,
-    name + "−" + rate(dealt),
+    "−" + rate(dealt),
     !!(finisher || counter || burst),
     manual,
   );
@@ -1095,14 +1102,11 @@ function resetCombat() {
 function reward(loot, delay = 0) {
   const before = Math.max(0, old),
     crossed = Math.floor(before / 6) < E.zone(s);
-  vanish("Chest +" + rate(loot), delay, crossed);
+  vanish(crossed?"+"+rate(loot):"", delay, crossed);
   arrival = delay;
   play("loot");
   if (before < 6 && s.kills >= 6 && !s.bond)
-    notice("Spirits unlocked · Boss seal · Full party defeat now possible");
-  else if (Math.floor(before / (6*E.realmSpan)) < Math.floor(s.kills / (6*E.realmSpan)))
-    notice(E.region(s).name + " unlocked!");
-  else if (crossed) notice("Stage cleared · Check Boss seals in Forge");
+    notice("Spirit bonds unlocked");
 }
 function askRebirth() {
   if (!E.gain(s)) return;
@@ -1171,6 +1175,7 @@ function loadFile() {
 // Title and hidden pages do not simulate combat or income. Only KO timers elapse.
 function menu(over = false) {
   playing = false;
+  bossIntro.clear();
   close();
   resetCombat();
   $("#tip").classList.remove("on");
@@ -1219,7 +1224,7 @@ async function acceptRetreat(){
   if(!state || !E.retreat(state)) return;
   saved=true;
   waitingForCounter=false;
-  if(await begin(state))notice("Setback accepted · Stage "+progress()+" · Keep fighting");
+  if(await begin(state))notice("Returned to stage "+progress());
 }
 
 async function begin(state) {
@@ -1253,6 +1258,7 @@ async function begin(state) {
   waitingForCounter=false;
   close();
   s = state;
+  bossIntro.clear();
   E.elapseKO(s,Math.max(0,(Date.now()-s.time)/1000));
   hiddenAt=null;
   clearFallen();
@@ -1279,8 +1285,7 @@ async function begin(state) {
 async function newRun() {
   const { music, effects, mute, calm } = s;
   saved = true;
-  if(await begin({ ...E.fresh(), music, effects, mute, calm }))
-    notice("Strike for Light · Guard glows during enemy windup");
+  await begin({ ...E.fresh(), music, effects, mute, calm });
 }
 function chooseNew() {
   let exists = true;
@@ -1511,7 +1516,7 @@ function act(a, i) {
       play("buy");
       if (hire) {
         panel();
-        notice(heroes[i][0] + " joined · Tap portrait to change leader");
+        notice(heroes[i][0] + " joined");
       } else if (Math.floor(s.levels[i] / 15) > Math.floor(prior / 15))
         notice(heroes[i][0] + " · Production doubled!");
       break;
@@ -1573,9 +1578,9 @@ function act(a, i) {
       panel();
       break;
     case "boost":
+      if(combatBlocked())return;
       if (E.overdrive(s)) {
         play("overdrive");
-        notice("Overdrive · ×4 Light!");
       } else
         notice(
           s.boost
@@ -1649,6 +1654,7 @@ function act(a, i) {
       break;
     case "confirm":
       if (E.rebirth(s)) {
+        bossIntro.clear();
         $("#tip").classList.remove("on");
         close();
         taps = [];
@@ -1669,6 +1675,13 @@ function act(a, i) {
       play("note", i % 3);
       notice(E.spirits[i] + " · +" + 12 * E.rank(s, i) + "% " + E.traits[i]);
       break;
+    case "foeInfo":
+      return show("enemy",E.monster(s).name,
+        '<img src="'+E.monster(s).art+'" alt="" style="display:block;width:min(55%,220px);margin:0 auto 12px">'+
+        data("HP",rate(E.hp(s)-s.progress)+" / "+rate(E.hp(s)))+
+        title("Combat trait",E.enemyTrait(s))+
+        (E.spirit(s)===5?data("Encounter","Boss"):"")+
+        button("close","Close"));
     case "map":
       show(
         "map",
@@ -1798,7 +1811,7 @@ function advance(now) {
     E.elapseKO(s,dt);
     autoCasting=enemyCasting=false;
     resetEffects();
-  } else E.tick(s,dt,impact,incoming);
+  } else E.tick(s,dt,impact,incoming,false,presentation);
   if(E.defeated(s))gameOver();
 }
 function update() {
@@ -1808,18 +1821,21 @@ function update() {
     return;
   }
   const now=Date.now();
-  if(!monsterReady()){
-    E.elapseKO(s,Math.max(0,(now-last)/1000));
-    last=now;retryMonster();
-    if(now-lastPaint>=90){paint();lastPaint=now;}
+  if(combatBlocked()){
+    const dt=Math.max(0,(now-last)/1000);
+    E.elapseKO(s,dt);last=now;
+    if(!monsterReady())retryMonster();
+    const wasIntro=bossIntro.active;
+    bossIntro.advance(dt,monsterReady(),bossMusicReady());
+    if(now-lastPaint>=90||(wasIntro&&!bossIntro.active)){paint();lastPaint=now;}
     if(now-lastSave>3000)save();
     return;
   }
   advance(now);
-  if(!playing||!monsterReady())return;
+  if(!playing||combatBlocked())return;
   const until = E.untilAttack(s),
     enemy = E.threat(s);
-  if (!autoCasting && until <= 0.28 && until <= enemy) {
+  if (!autoCasting && until <= 0.31 && until <= enemy) {
     autoCasting = true;
     windup(E.autoAttacker(s), false, false, until * 1000);
   }
