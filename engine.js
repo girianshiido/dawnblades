@@ -97,7 +97,7 @@ export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 // Perfect guards heal the leader; this bonus replaces the old tap-record echo.
 export const parryRecovery=s=>((s.doctrine===1?.20:.12)+.02*s.gifts[2])*(island(s)===3?1.25:1);
 export const fresh = () => ({
-  v: 8,
+  v: 9,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
@@ -389,6 +389,14 @@ export function restore(raw) {
     s.v=8;
     s.progress=damaged*hp(s);
   }
+  if(s.v===8){
+    // 3.7.0 doubled boss endurance every run, eventually overwhelming
+    // permanent power growth. Keep the same fraction of the boss defeated
+    // while moving to the gentler curve, including autosaves and Quick Saves.
+    const boss=isBoss(s), damaged=boss?s.progress/hp(s):0;
+    s.v=9;
+    if(boss)s.progress=damaged*hp(s);
+  }
   delete s.echo;
   delete s.camp;
   delete s.training;
@@ -398,7 +406,7 @@ export function restore(raw) {
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 8) return false;
+  if (!s || s.v !== 9) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if(k==="queuedHits") continue;
@@ -578,8 +586,11 @@ export const baseHP = (s) => {
     1.25 ** Math.min(2400,Math.max(0,depth-90)) * (isBoss(s)?3:1));
 };
 // Do not scale enemy damage, attack speed or the Light chest with this bonus.
-export const bossEndurance=s=>2.5 * 2**Math.min(64,s.runs) * (1+.35*s.runs);
-export const hp=s=>Math.round(Math.min(1e280,baseHP(s)*(s.v>=8&&isBoss(s)?bossEndurance(s):1)));
+// More endurance at every Rebirth, without endless exponential boss walls.
+// After 15 Rebirths, only the linear term keeps increasing.
+const legacyBossEndurance=s=>2.5 * 2**Math.min(64,s.runs) * (1+.35*s.runs);
+export const bossEndurance=s=>2.25 * 1.35**Math.min(15,s.runs) * (1+.30*s.runs);
+export const hp=s=>Math.round(Math.min(1e280,baseHP(s)*(isBoss(s)&&s.v>=8?(s.v===8?legacyBossEndurance(s):bossEndurance(s)):1)));
 export const traits = [
   "tap power",
   "hero output",

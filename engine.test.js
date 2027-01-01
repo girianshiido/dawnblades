@@ -667,7 +667,7 @@ test("2.2.1 saves migrate without losing wounds, progress or spent upgrades", ()
   ])
     delete s[k];
   const r = E.restore(s);
-  assert.equal(r.v, 8);
+  assert.equal(r.v, 9);
   assert.equal(r.kills,7*N);
   for (const k of ["levels", "rest", "wounds", "light", "items"])
     assert.deepEqual(r[k], s[k]);
@@ -777,7 +777,7 @@ test("KO and unrecruited heroes gain no XP; mastery and retreat count reset on r
 test("legacy v3 last blow and dead parties migrate and remain recoverable",()=>{
  const raw=E.fresh();Object.assign(raw,{v:3,kills:18,record:18,levels:[10,5,0],rest:[60,120,0],wounds:[84,40,0],light:80,scales:[0,3,0]});
  for(const k of ["xp","runRecord","training","retreats"])delete raw[k];
- const s=E.restore(raw);assert.equal(s.v,8);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
+ const s=E.restore(raw);assert.equal(s.v,9);assert(E.defeated(s));assert(E.retreat(s));assert.equal(s.light,60);assert.equal(s.kills,3*N-8);assert(E.valid(s));
 });
 test("an underpowered, penniless defeated party can progress past its wall with repeated setbacks and zero guards",()=>{
   const s=E.fresh();Object.assign(s,{kills:3*N,runRecord:3*N,record:3*N,levels:[1,1,1],wounds:[30,24,27],rest:[60,60,60],light:0,run:85000,total:85000});
@@ -809,7 +809,7 @@ test("Overdrive cannot recharge while active and cooldown grows with duration",(
 });
 test("legacy training and active overdrive migrate with progress, no double penalty and no instant recharge",()=>{
  const s=E.fresh();Object.assign(s,{v:4,training:true,kills:13,record:18,runRecord:18,light:500,levels:[10,4,0],boost:4,charge:100,boostCD:0});
- const r=E.restore(s);assert.equal(r.v,8);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
+ const r=E.restore(s);assert.equal(r.v,9);assert(!("training" in r));assert.equal(r.light,500);assert.equal(r.kills,2*N+6);assert.equal(r.charge,0);assert.equal(r.boostCD,15);assert(E.valid(r));
 });
 test("12 realms introduce 30 distinct species, colored evolutions, rare rewards and coherent enemy scale",()=>{
  const s=E.fresh(),realms=new Set(),ids=new Set(),variants=new Set();let rare=0;
@@ -887,7 +887,7 @@ test("rapid taps preserve their direct Light and damage but cannot spam charge o
 });
 test("3.3 camp save migrates in place, keeps rewards, HP, and percentage of late foe damaged",()=>{
  const s=E.fresh();Object.assign(s,{v:5,camp:true,kills:143,record:143,runRecord:143,light:1e12,levels:[100,80,60],opened:[9,10],progress:24*1.39**143*3*.25,rest:[0,0,30],wounds:[5,5,100]});
- const r=E.restore(s);assert(r);assert.equal(r.v,8);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
+ const r=E.restore(s);assert(r);assert.equal(r.v,9);assert(!("camp" in r));assert.deepEqual(r.opened,[9,10]);assert.equal(r.light,s.light);
  assert(Math.abs(r.progress/E.hp(r)-.25)<1e-9);assert.deepEqual(r.levels,s.levels);
  assert.deepEqual(r.wounds,s.wounds);assert(E.valid(r));
 });
@@ -921,7 +921,7 @@ test("migration refunds retired Echo ranks once and keeps records and unrelated 
   const s=E.fresh();Object.assign(s,{v:7,shards:40,runs:6,tier:3,echo:110,best:70,kills:N-1,record:4*N,runRecord:N-1,levels:[23,17,11],light:1e6});
   s.gifts=[5,3,6,2,1,1];s.progress=E.hp(s)*.42;
   const r=E.restore(s);
-  assert(r);assert.equal(r.v,8);assert.equal(r.shards,166);assert.deepEqual(r.gifts,[5,3,0,2,1,1]);
+  assert(r);assert.equal(r.v,9);assert.equal(r.shards,166);assert.deepEqual(r.gifts,[5,3,0,2,1,1]);
   assert.equal(r.best,110);assert(!("echo" in r));assert.equal(r.light,s.light);
   assert.equal(r.kills,s.kills);assert(Math.abs(r.progress/E.hp(r)-.42)<1e-12);
   assert.deepEqual(E.restore(r),r);
@@ -1013,7 +1013,7 @@ test("all six locations of a v6 stage migrate with the same boss count, family, 
     s.progress=E.hp(s)*.42;s.enemyClock=E.enemyPeriod(s)*.34;
     const species=E.monster(s).id;
     const restored=E.restore(s);
-    assert(restored);assert.equal(restored.v,8);assert.equal(E.zone(restored),stage);
+    assert(restored);assert.equal(restored.v,9);assert.equal(E.zone(restored),stage);
     assert.equal(E.clearedBosses(restored),stage);assert.equal(E.monster(restored).id,species);
     assert.equal(E.isBoss(restored),i===5);assert.equal(E.regionIndex(restored),E.regionIndex(s));
     assert(Math.abs(restored.progress/E.hp(restored)-.42)<1e-12);
@@ -1021,4 +1021,47 @@ test("all six locations of a v6 stage migrate with the same boss count, family, 
     for(const k of ["light","run","levels","xp","scales","seen","allKills"])assert.deepEqual(restored[k],s[k]);
     assert(E.valid(restored));assert.deepEqual(E.restore(restored),restored);
   }
+});
+
+test("3.7.1 boss endurance grows gently, avoids exponential late-run walls, and leaves regular fights intact",()=>{
+ const s=E.fresh();s.kills=N-1;
+ const old=run=>2.5*2**Math.min(64,run)*(1+.35*run);
+ let prev=0;
+ for(let run=0;run<=1000;run++){
+  s.runs=run;s.kills=N-1;
+  const mult=E.bossEndurance(s);
+  assert(mult>prev);
+  assert(mult<old(run));
+  if(run>15)assert(mult/prev<1.06);
+  prev=mult;
+  const oldHP=E.hp({...s,v:8});
+  assert(E.hp(s)<=oldHP);
+  s.kills=N-2;
+  assert.equal(E.hp(s),E.hp({...s,v:8}));
+  assert.equal(E.hp(s),E.baseHP(s));
+ }
+ s.runs=5;
+ assert(E.bossEndurance(s)/old(5)<.2);
+ s.runs=10;
+ assert(E.bossEndurance(s)/old(10)<.02);
+});
+
+test("3.7.0 save migration preserves percentage of a wounded boss, phase, funds, queued attacks and records",()=>{
+ for(const kills of [N-2,N-1,4*N-1,12*N-1]){
+  const old=E.fresh();
+  Object.assign(old,{v:8,kills,record:kills,runRecord:kills,runs:9,tier:5,light:1e9,shards:215,earned:320,levels:[180,100,150],enemyTurns:1,enemyClock:.5});
+  const oldHP=E.hp(old);
+  old.progress=oldHP*.67;
+  E.queueStrike(old,{hero:0,amount:12345,finisher:false,note:0},.2);
+  const oldStrength=E.strength(old),oldPeriod=E.enemyPeriod(old);
+  const restored=E.restore(JSON.parse(JSON.stringify(old)));
+  assert(restored);assert.equal(restored.v,9);
+  assert(Math.abs(restored.progress/E.hp(restored)-.67)<1e-12);
+  if(E.isBoss(old))assert(E.hp(restored)-restored.progress<(oldHP-old.progress)/10);
+  else assert.equal(restored.progress,old.progress);
+  assert.equal(E.strength(restored),oldStrength);
+  assert.equal(E.enemyPeriod(restored),oldPeriod);
+  assert.deepEqual(restored,{...old,v:9,progress:restored.progress});
+  assert.deepEqual(E.restore(restored),restored);
+ }
 });
