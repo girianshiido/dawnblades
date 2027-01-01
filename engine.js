@@ -1,6 +1,12 @@
-import { encounter, realmIndex, realms, realmCycle, realmSpan, species } from "./bestiary.js";
-export { realms, realmCycle, realmSpan, species };
+import { encounter, realmIndex, realms, realmCycle, realmSpan, species, stageSize } from "./bestiary.js";
+export { realms, realmCycle, realmSpan, species, stageSize };
 // Dawnblades. Only impacts deal damage. Light accrues independently.
+const oldSize=6, maxEncounters=6_000_000_000;
+const fightCount=s=>s.v<7?oldSize:stageSize;
+export const encounterNumber=s=>s.kills%fightCount(s)+1;
+export const isBoss=s=>encounterNumber(s)===fightCount(s);
+// Retain the old stage and spirit family, including a boss already in progress.
+export const migrateEncounter=k=>Math.floor(k/oldSize)*stageSize+(k%oldSize===5?stageSize-1:(k%oldSize)*6);
 export const heroes = [
   ["Kael", "Sunblade", 8, 0.35, "A spark becomes a flame."],
   ["Mira", "Tidecaller", 120, 3, "Follow the song of the tide."],
@@ -91,7 +97,7 @@ export const rate = (n) => (n > 0 && n < 100 ? String(+n.toFixed(2)) : fmt(n));
 // Base echo percentage, before terrain, bond and Dawn path multipliers.
 export const echoStrength = s => 25 + 15 * s.gifts[2];
 export const fresh = () => ({
-  v: 6,
+  v: 7,
   xp: [0,0,0],
   runRecord: 0,
   retreats: 0,
@@ -187,7 +193,7 @@ export const standing = (s, i) => s.levels[i] > 0 && !s.rest[i];
 export const down = (s) => !standing(s, s.leader);
 // The first stage is a protected tutorial. Afterwards every recruited party faces the same stakes.
 export const defeated = (s) =>
-  (s.kills >= 6 || s.rest.every((t) => t > 0)) &&
+  (s.kills >= fightCount(s) || s.rest.every((t) => t > 0)) &&
   s.levels.every((n, i) => !n || s.rest[i] > 0);
 // A save from an older release can already contain three KOs.
 // It is a valid record of defeat, but never a playable save.
@@ -359,15 +365,28 @@ export function restore(raw) {
     // Preserve completed accomplishments; correct geographic thresholds for future claims.
     // Previously claimed rewards remain claimed.
   }
+  if (s.v === 6) {
+    // All historical slots (autosave, quick and fallen) migrate identically.
+    // Preserve boss count, family, percentage HP, and enemy windup fraction.
+    if(![s.kills,s.record,s.runRecord,s.road].every(k=>Number.isSafeInteger(k)&&k>=0&&k<=1_000_000_000))return null;
+    const damaged=s.progress/hp(s), windup=s.enemyClock/enemyPeriod(s);
+    s.kills=migrateEncounter(s.kills);
+    s.record=migrateEncounter(s.record);
+    s.runRecord=migrateEncounter(s.runRecord);
+    s.road=migrateEncounter(s.road);
+    s.v=7;
+    s.progress=damaged*hp(s);
+    s.enemyClock=Math.min(enemyPeriod(s)-1e-8,windup*enemyPeriod(s));
+  }
   delete s.camp;
   delete s.training;
   if (!valid(s)) return null;
-  if(raw.v!==6 && !s.customPattern) defaultPattern(s);
+  if(raw.v<6 && !s.customPattern) defaultPattern(s);
   syncParty(s);
   return s;
 }
 export function valid(s) {
-  if (!s || s.v !== 6) return false;
+  if (!s || s.v !== 7) return false;
   for (const [k, v] of Object.entries(fresh())) {
     const x = s[k];
     if(k==="queuedHits") continue;
@@ -417,7 +436,7 @@ export function valid(s) {
     s.forgeOrder < priorities.length &&
     Number.isSafeInteger(s.road) &&
     s.road <= s.record &&
-    s.runRecord <= 1000000000 &&
+    s.runRecord <= maxEncounters &&
     s.boostCD <= 42 &&
     Number.isInteger(s.autoHero) && s.autoHero<3 &&
     Number.isInteger(s.autoOrder) && s.autoOrder<heroPriorities.length &&
@@ -432,7 +451,7 @@ export function valid(s) {
       h.finisher===(h.note===2) && Number.isFinite(h.amount) && h.amount>=0 && h.amount<=1e290) &&
     s.charge <= 100 &&
     (!s.boost || (!s.charge && s.boostCD >= overdriveLock)) &&
-    s.drakeBond <= Math.floor(furthest(s)/6) * 10 &&
+    s.drakeBond <= Math.floor(furthest(s)/fightCount(s)) * 10 &&
     s.stageBond <= 10 &&
     s.pendingLevels.every((n, i) => n <= 60 && (!n || s.rest[i])) &&
     s.tier <= s.runs &&
@@ -457,21 +476,23 @@ export function valid(s) {
     s.effects <= 1 &&
     s.echo <= 120 &&
     s.best <= 120 &&
-    s.kills <= 1000000000 &&
+    s.kills <= maxEncounters &&
     s.opened.length <= 100
   );
 }
-export const zone = (s) => Math.floor(s.kills / 6);
+export const zone = (s) => Math.floor(s.kills / fightCount(s));
 export const furthest = (s) => Math.max(s.runRecord,s.kills);
-export const retreatStage = (s) => Math.max(0,zone(s)-1);
+// A whole 32-fight stage would make recovery disproportionately punitive.
+export const retreatEncounter=s=>Math.max(0,s.kills-8);
+export const retreatStage = (s) => Math.floor(retreatEncounter(s)/fightCount(s));
 export const retreatCost = (s) => s.light*.25;
 export function retreat(s) {
   if (!s || !defeated(s)) return false;
-  const destination=retreatStage(s), loss=retreatCost(s);
+  const destination=retreatEncounter(s), loss=retreatCost(s);
   s.runRecord=furthest(s);
   s.light=Math.max(0,s.light-loss);
   s.retreats=Math.min(Number.MAX_SAFE_INTEGER,s.retreats+1);
-  s.kills=destination*6;
+  s.kills=destination;
   // Recovery is the benefit paid for by the loss of Light and territory.
   for(let i=0;i<3;i++) {
     if(s.rest[i]) recover(s,i,s.rest[i]);
@@ -510,7 +531,7 @@ export const doctrines = [
 export const doctrineUnlocked = (s, i) =>
   !!doctrines[i] && s.runs >= doctrines[i][2];
 export function chooseDoctrine(s, i) {
-  if (furthest(s) >= 6 || !doctrineUnlocked(s, i)) return false;
+  if (furthest(s) >= fightCount(s) || !doctrineUnlocked(s, i)) return false;
   s.doctrine = i;
   s.guardCD = Math.min(s.guardCD, guardCooldown(s));
   if (s.boost > boostDuration(s)) s.boost = boostDuration(s);
@@ -522,8 +543,8 @@ export const priorities = [
   ["Strikes", [0, 2, 5, 4, 1, 3, 7, 6]],
   ["Treasury", [3, 6, 5, 1, 0, 2, 4, 7]],
 ];
-export const automationUnlocked = (s) => s.record >= 96;
-const forgeGates = [0, 0, 6, 6, 12, 18, 24, 48];
+export const automationUnlocked = (s) => s.record >= 16*stageSize;
+const forgeGates = [0, 0, 1, 1, 2, 3, 4, 8].map(n=>n*stageSize);
 export const forgeUnlocked = (s, i) => s.record >= forgeGates[i];
 export const forgeGate = (i) => forgeGates[i];
 export const reserveRate = (s) =>
@@ -531,19 +552,21 @@ export const reserveRate = (s) =>
 export const boostDuration = (s) =>
   12 + s.gifts[4] * 3 + (s.doctrine === 4 ? 6 : 0);
 export const familiarRoad = (s) =>
-  s.runs >= 2 && s.kills + 12 < s.road
-    ? Math.min(20, 1 + (s.road - s.kills - 12) / 9)
+  s.runs >= 2 && s.kills + 2*fightCount(s) < s.road
+    ? Math.min(20, 1 + (s.road - s.kills - 2*fightCount(s)) / (1.5*fightCount(s)))
     : 1;
 
 export const spirit = (s) =>
-  s.kills % 6 === 5 ? 5 : ((s.kills % 6) + zone(s) * 2) % 5;
-export const regionIndex = s => realmIndex(s.kills);
-export const monster = s => encounter(s.kills,spirit(s));
+  isBoss(s) ? 5 : ((encounterNumber(s)-1) + zone(s) * 2) % 5;
+export const regionIndex = s => realmIndex(s.kills,fightCount(s));
+export const monster = s => encounter(s.kills,spirit(s),fightCount(s));
 export const region = s => realms[regionIndex(s)];
-export const hp = (s) =>
-  Math.round(
-    24 * 1.39 ** Math.min(90,s.kills) * 1.25 ** Math.min(2400,Math.max(0,s.kills-90)) * (s.kills % 6 === 5 ? 3 : 1),
-  );
+// Spread the previous difficulty curve across 31 regular encounters and a boss.
+export const hp = (s) => {
+  const size=fightCount(s), depth=zone(s)*oldSize+(encounterNumber(s)-1)*5/(size-1);
+  return Math.round(24 * 1.39 ** Math.min(90,depth) *
+    1.25 ** Math.min(2400,Math.max(0,depth-90)) * (isBoss(s)?3:1));
+};
 export const traits = [
   "tap power",
   "hero output",
@@ -554,7 +577,7 @@ export const traits = [
 ];
 export const rank = (s, i) => Math.floor(Math.log2(1 + s.seen[i]));
 export const bonus = (s, i) => (s.bond === i + 1 ? 1 + rank(s, i) * 0.12 : 1);
-// Each stage has six fights. The late curve softens after stage 15;
+// Each stage has 32 fights; rebirth targets remain stage-based. The late curve softens after stage 15;
 // the first circuit is reached by the tenth target.
 const stageGates = [3,5,7,9,11,13,15,18,21,24];
 export function target(tier) {
@@ -563,7 +586,7 @@ export function target(tier) {
   const light=85000 * 6.4 ** Math.min(12,boss-3) * 3.8 ** Math.max(0,boss-15) * (tier>=10?1+.08*(tier-9):1);
   return [Math.min(1e275,Math.ceil(light)),boss];
 }
-export const clearedBosses=s=>Math.floor(furthest(s)/6);
+export const clearedBosses=s=>Math.floor(furthest(s)/fightCount(s));
 export const gain = (s) => {
   const [light, bosses] = target(s.tier);
   if (s.run < light || clearedBosses(s) < bosses) return 0;
@@ -647,7 +670,7 @@ export const paths = [
   ["chest", "Stars", "+60% chest rewards", 0.6],
 ];
 export const available = (s) =>
-  Math.floor(furthest(s) / 6) - s.scales.reduce((a, b) => a + b, 0);
+  Math.floor(furthest(s) / fightCount(s)) - s.scales.reduce((a, b) => a + b, 0);
 export function infuse(s, i) {
   if (defeated(s) || available(s) < 1 || !paths[i]) return false;
   s.scales[i]++;
@@ -757,7 +780,7 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
   // road bonuses and guardian armour must not leak into later encounters.
   let left = amount;
   let cleared=0;
-  while (left > 0 && cleared<1000 && s.kills < 1000000000) {
+  while (left > 0 && cleared<1000 && s.kills < maxEncounters) {
     const multiplier = damageMultiplier(s, piercing,hero),
       goal = hp(s);
     const remaining = Math.max(0, goal - s.progress);
@@ -769,9 +792,9 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
     }
     const contribution = Math.min(hit, remaining);
     // Credit the fraction of this spirit's HP actually damaged with the
-    // Drake bonded; bank the six contributions only when its stage clears.
-    if (zone(s) >= Math.floor(furthest(s)/6) && s.bond === 6)
-      s.stageBond += ((contribution / goal) * (bonus(s, 5) - 1)) / 6;
+    // Drake bonded; bank the stage contributions only when its stage clears.
+    if (zone(s) >= Math.floor(furthest(s)/fightCount(s)) && s.bond === 6)
+      s.stageBond += ((contribution / goal) * (bonus(s, 5) - 1)) / fightCount(s);
     if (hit < remaining) {
       s.progress += hit;
       dealt += hit;
@@ -785,7 +808,7 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
     // Replayed stages give ordinary Light and experience, but never duplicate scales or bond crystals.
     loot += goal * st.loot * (dragon ? 2 : 1) * (monster(s).rare ? 1.6 : 1);
     if (dragon) {
-      if (zone(s) >= Math.floor(furthest(s)/6)) s.drakeBond += s.stageBond;
+      if (zone(s) >= Math.floor(furthest(s)/fightCount(s))) s.drakeBond += s.stageBond;
       s.stageBond = 0;
     }
     const xp=(1+zone(s))*(dragon?3:1);
@@ -801,7 +824,7 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
     // In the visible game a boss must be encountered, never erased by spillover
     // from the preceding foe. Boss victory also gets its own visible transition.
     // Headless economic simulation may still use the original unbounded spill.
-    if(presentation?.bossBoundaries && (dragon || spirit(s)===5))break;
+    if(presentation?.oneEncounter || (presentation?.bossBoundaries && (dragon || spirit(s)===5)))break;
   }
   // At astronomical values limit work per impact, not the total number of fights.
   // HP plateaus beyond the safe exponential range; rewards and encounters continue.
@@ -1150,19 +1173,19 @@ export function rebirth(s) {
 export const goals = [
   ["First sparks", "Tap 25 times", "taps", 25],
   ["Together", "Reach level 1 with all three heroes", "team", 1],
-  ["Boss hunter", "Clear the first stage", "record", 6],
+  ["Boss hunter", "Clear the first stage", "record", 1*stageSize],
   ["Starlight", "Earn 10K Light in total", "total", 10000],
   ["A fresh start", "Rebirth for the first time", "runs", 1],
-  ["In bloom", "Reach Blossom Shrine", "record", 24],
+  ["In bloom", "Reach Blossom Shrine", "record", 4*stageSize],
   ["Fast hands", "Tap 40 times in ten seconds", "best", 40],
   ["Kindred spirits", "Reach level 25 with all heroes", "team", 25],
-  ["Wildfire", "Reach Emberfall Keep", "record", 48],
-  ["Constellation", "Reach the Palace of Stars", "record", 120],
-  ["Everlasting", "Complete all twelve realms", "record", 144],
-  ["Second sky", "Clear two full circuits", "record", 288],
-  ["Far horizons", "Reach Sunscar Canyon", "record", 72],
-  ["Cloudwalker", "Reach Celestial Isles", "record", 96],
-  ["Beyond the stars", "Reach Astral Citadel", "record", 132],
+  ["Wildfire", "Reach Emberfall Keep", "record", 8*stageSize],
+  ["Constellation", "Reach the Palace of Stars", "record", 20*stageSize],
+  ["Everlasting", "Complete all twelve realms", "record", 24*stageSize],
+  ["Second sky", "Clear two full circuits", "record", 48*stageSize],
+  ["Far horizons", "Reach Sunscar Canyon", "record", 12*stageSize],
+  ["Cloudwalker", "Reach Celestial Isles", "record", 16*stageSize],
+  ["Beyond the stars", "Reach Astral Citadel", "record", 22*stageSize],
   ["Sword and shield", "Perform 50 perfect parries", "counters", 50],
 ];
 export function ready(s, i) {

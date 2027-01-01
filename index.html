@@ -57,7 +57,7 @@
         </div>
         <p id="landscapeLoading" role="status" hidden>Loading battlefield…</p>
       </div>
-      <small class="version">v3.5.0</small>
+      <small class="version">v3.6.0</small>
     </section>
     <main hidden>
       <section id="scene">
@@ -108,7 +108,7 @@
         </header>
         <div id="regionHud">
           <button id="place" data-act="map">
-            <small id="stage"></small><b id="isle"></b><span id="trail"></span>
+            <small id="stage"></small><b id="isle"></b><span id="trail"><span class="stage-track" aria-hidden="true"><i></i><b></b></span><span id="stageCount"></span></span>
             <small id="regionRule"></small>
           </button>
           <div id="regionActions">
@@ -134,6 +134,7 @@
             >Update
           </button>
         </div>
+        <div id="bossWarning" role="status" hidden><span>Boss approaching</span></div>
         <div id="ground">
           <img id="pet" hidden alt="" />
           <div id="party" aria-label="Recruited party">

@@ -50,15 +50,16 @@ export const realms = Object.freeze([
   region("Palace of Stars",3,[24,1,9,3,23,22],3),
   region("Astral Citadel",11,[14,15,17,19,23,29],3),
 ]);
+export const stageSize = 32;
 export const realmSpan = 2;
 export const realmCycle = realms.length * realmSpan;
-export const realmIndex = kills => Math.floor(kills / 6 / realmSpan) % realms.length;
+export const realmIndex = (kills, size=stageSize) => Math.floor(kills / size / realmSpan) % realms.length;
 const cache=new Map();
-export function encounter(kills, family){
-  const stage=Math.floor(kills/6), index=realmIndex(kills), realm=realms[index];
+export function encounter(kills, family, size=stageSize){
+  const stage=Math.floor(kills/size), index=realmIndex(kills,size), realm=realms[index];
   const id=realm.roster[family], base=species[id];
   const evolution=Math.min(2,stage%realmSpan+(stage>=realmCycle?1:0));
-  const rare=kills>=12 && kills%19===7 && family!==5;
+  const rare=kills>=(size===6?12:19) && kills%19===7 && family!==5;
   const key=index*36+family*6+evolution*2+Number(rare);
   if(cache.has(key))return cache.get(key);
   const hue=rare?35:evolution===0?0:evolution===1?((id%2?1:-1)*60):((id%2?1:-1)*145);

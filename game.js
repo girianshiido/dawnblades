@@ -466,7 +466,7 @@ function panel() {
 const bossIntro=makeBossIntro();
 // Keep simulation and presentation synchronized at boss boundaries, without
 // touching stored progression or recovery timers.
-const presentation={bossBoundaries:true,shouldPause:()=>bossIntro.active||!monsterReady()};
+const presentation={bossBoundaries:true,oneEncounter:true,shouldPause:()=>bossIntro.active||!monsterReady()};
 const combatBlocked=()=>bossIntro.active||!monsterReady();
 let arrival = null,
   lastRoster = "",
@@ -486,14 +486,12 @@ function scene() {
     write("#regionRule",E.regions[E.island(s)][0]);
     $("#regionRule").title=E.regions[E.island(s)][1];
     $("#place").title=realm.name+" · "+E.regions[E.island(s)][0]+" · "+E.regions[E.island(s)][1];
-    $("#place").ariaLabel=realm.name+" · Stage "+progress()+" · Encounter "+(s.kills%6+1)+" of 6. Open region map.";
-    $("#trail").innerHTML = Array.from(
-      { length: 6 },
-      (_, i) =>
-        '<i class="' +
-        (i < s.kills % 6 ? "done" : i === s.kills % 6 ? "here" : "") +
-        '"></i>',
-    ).join("");
+    const encounter=E.encounterNumber(s);
+    $("#place").ariaLabel=realm.name+" · Stage "+progress()+" · Encounter "+encounter+" of "+E.stageSize+". Open region map.";
+    // A compact progress strip replaces six diamonds; count remains readable.
+    $("#trail").style.setProperty("--stage-fill",(encounter-1)/(E.stageSize-1)*100+"%");
+    $("#trail").setAttribute("aria-label","Encounter "+encounter+" of "+E.stageSize);
+    write("#stageCount",encounter+"/"+E.stageSize);
     const boss=k===5;
     const debut=boss?bossIntro.enter(s.runs+":"+s.kills):false;
     if(!boss)bossIntro.clear();
@@ -508,11 +506,12 @@ function scene() {
     old = s.kills;
   }
   $("#scene").classList.toggle("boss-intro",bossIntro.active);
+  $("#bossWarning").hidden=!bossIntro.active;
   $("#scene").style.setProperty("--intro-progress",bossIntro.progress);
   $("#health").classList.toggle("loading",!monsterReady());
   lead = s.leader;
   setParty(s.levels, s.rest, s.leader);
-  $("#spirits").hidden = s.record < 6;
+  $("#spirits").hidden = s.record < E.stageSize;
   $("#spirits").classList.toggle("badge", !s.bond);
   $("#pet").hidden = !s.bond;
   if (s.bond && $("#pet").dataset.id !== String(s.bond)) {
@@ -732,7 +731,7 @@ function paint() {
       write(parent + "#rank" + i, "· " + (perm ? s.gifts : s.items)[i]);
       const locked = !perm && !E.forgeUnlocked(s, i);
       a.textContent = locked
-        ? "Stage " + (E.forgeGate(i) / 6 + 1)
+        ? "Stage " + (E.forgeGate(i) / E.stageSize + 1)
         : c === Infinity
           ? "MAX"
           : fmt(c);
@@ -754,7 +753,7 @@ function paint() {
     if (btn) btn.disabled = !!s.rest[i];
   }
   if (tab === 1) {
-    $("#panel .scaleBox").hidden = E.furthest(s)<6;
+    $("#panel .scaleBox").hidden = E.furthest(s)<E.stageSize;
     const num = E.available(s);
     write("#scales", num + " left");
     E.paths.forEach((v, i) => {
@@ -979,7 +978,7 @@ function statsPanel() {
       data("Time to fill Focus", E.period(s).toFixed(2) + " s") +
       data(
         "Banked Drake bonus",
-        "+" + rate((100 * s.drakeBond) / Math.max(1,Math.floor(E.furthest(s)/6))) + "% crystals",
+        "+" + rate((100 * s.drakeBond) / Math.max(1,E.clearedBosses(s))) + "% crystals",
       ) +
       data("Retreats this run",s.retreats) +
       data("Team XP",fmt(s.xp.reduce((a,b)=>a+b,0))) +
@@ -1006,7 +1005,7 @@ function help() {
         "3 · Switch and recover",
         "Switch leaders using the Focus display. Reserves recover HP. Each hero sits out for 1, 2, 4, then 8 minutes per KO. KO heroes cannot earn or upgrade. Rally is available for small parties in the first stage; after the first boss, losing every recruited hero ends the battle. Closing or hiding the game pauses all combat and production; only existing KO timers run down. A defeated party must still load a save or accept defeat.",
       ) +
-      title("4 · Recover after defeat","After Game Over, load a save or Accept Defeat. Lose 25% of current Light and return one stage with full HP. Keep levels, experience, upgrades and scales. Combat resumes normally. Repeated battles earn Light and XP, without duplicate Boss seals. Every mastery rank adds 4% HP and output.")+
+      title("4 · Recover after defeat","After Game Over, load a save or Accept Defeat. Lose 25% of current Light and return eight encounters with full HP. Keep levels, experience, upgrades and scales. Combat resumes normally. Repeated battles earn Light and XP, without duplicate Boss seals. Every mastery rank adds 4% HP and output.")+
       title(
         "5 · Invest",
         "Kael starts at level 1. Hire Mira and Syl to unlock more notes in Echoes. Output doubles every 15 levels. The ×10 and Max buttons buy as many levels as you can afford, up to the selected amount.",
@@ -1101,11 +1100,11 @@ function resetCombat() {
 }
 function reward(loot, delay = 0) {
   const before = Math.max(0, old),
-    crossed = Math.floor(before / 6) < E.zone(s);
+    crossed = Math.floor(before / E.stageSize) < E.zone(s);
   vanish(crossed?"+"+rate(loot):"", delay, crossed);
   arrival = delay;
   play("loot");
-  if (before < 6 && s.kills >= 6 && !s.bond)
+  if (before < E.stageSize && s.kills >= E.stageSize && !s.bond)
     notice("Spirit bonds unlocked");
 }
 function askRebirth() {
@@ -1211,10 +1210,10 @@ function requestRetreat() {
   if (playing || !E.defeated(s)) return;
   retreatFrom=structuredClone(s);
   show("retreat","Accept Defeat",
-    title("A new chance","Return one stage with your entire party revived. Keep purchased levels, upgrades, experience, crystals and previously earned scales.")+
+    title("A new chance","Return up to eight encounters with your entire party revived. Keep purchased levels, upgrades, experience, crystals and previously earned scales.")+
     data("Light penalty (25%)","−"+rate(E.retreatCost(s)))+
     data("Light remaining",rate(s.light-E.retreatCost(s)))+
-    data("Return to","Stage "+(E.retreatStage(s)+1))+
+    data("Return to","Stage "+(E.retreatStage(s)+1)+" · "+(E.retreatEncounter(s)%E.stageSize+1)+"/"+E.stageSize)+
     "<p>Normal combat resumes immediately. Defeating earlier monsters yields Light and XP, but never duplicate Boss seals. Your Quick Save remains untouched.</p>"+
     gold("confirmRetreat","Accept defeat & return")+button("close","Cancel"));
 }
@@ -1459,7 +1458,7 @@ function act(a, i) {
                 '<div class="row"><div>' +
                 title(name, desc) +
                 "</div>" +
-                (E.doctrineUnlocked(s, j) && E.furthest(s) < 6
+                (E.doctrineUnlocked(s, j) && E.furthest(s) < E.stageSize
                   ? button(
                       "doctrine:" + j,
                       s.doctrine === j ? "Selected" : "Choose",
@@ -1686,7 +1685,7 @@ function act(a, i) {
       show(
         "map",
         "Sky atlas",
-        "<p>Six spirits per stage. Every two stages reveal a new region. Each realm has its own roster and evolved foes. The sky cycles after "+E.realmCycle+" stages.</p>" +
+        "<p>31 regular encounters, then a boss. Every two stages reveal a new region. Each realm has its own roster and evolved foes. The sky cycles after "+E.realmCycle+" stages.</p>" +
           E.realms.map((realm,j)=>{
             const n=Math.floor(E.zone(s)/E.realmCycle)*E.realmCycle+j*E.realmSpan+1;
             return '<div class="location '+(E.regionIndex(s)===j?"active":"")+'" style="background-image:url(art/sky'+realm.sky+'.webp)">'+title(realm.name,"Stages "+n+" – "+(n+E.realmSpan-1)+(E.regionIndex(s)===j?" · You are here":""))+"</div>";
