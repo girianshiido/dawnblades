@@ -62,3 +62,26 @@ export function heroTrajectory(id,u){
     id===1?.035*Math.sin(Math.PI*clamp((u-.23)/.51)):0;
   return {x,lift};
 }
+
+// Manual input leads the impact by only a few frames. Compress the anticipation
+// without skipping its first pose; the recovery can keep its full animation.
+export function manualAttackTiming(hero,finisher,alreadyActing=false){
+  return {
+    contact:alreadyActing?55:[82,105,92][hero]+(finisher?12:0),
+    duration:finisher?430:340,
+    phase:[.40,.50,.50][hero],
+  };
+}
+export function attackPhase(elapsed,duration,contact,phase){
+  if(elapsed<0||elapsed>=duration||contact==null)return elapsed/duration;
+  return elapsed<=contact ? phase*(elapsed/contact) :
+    phase+(1-phase)*(elapsed-contact)/(duration-contact);
+}
+
+// The fill retains the exact HP fraction. A separate minimum-width visual
+// indicator is enabled only for a living enemy, never an empty health bar.
+export function healthDisplay(max,damage){
+  const remaining=Math.max(0,Math.min(max,max-damage));
+  const fraction=max>0?remaining/max:0;
+  return {remaining,fraction,alive:remaining>0};
+}

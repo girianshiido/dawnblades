@@ -1,7 +1,7 @@
 import * as E from "./engine.js";
 import { icon } from "./icons.js";
 import { setupPWA } from "./pwa.js";
-import {makeBossIntro} from "./combat-presentation.js";
+import {makeBossIntro,healthDisplay} from "./combat-presentation.js";
 import {
   windup,
   enemyCast,
@@ -492,7 +492,7 @@ function scene() {
     $("#pet").dataset.id = s.bond;
     $("#pet").src = $("#spirits img").src = "art/m" + (s.bond - 1) + ".webp";
   }
-  const life = E.hp(s) - s.progress;
+  const maximum=E.hp(s),{remaining:life,fraction,alive}=healthDisplay(maximum,s.progress);
   const warning = !combatBlocked()&&E.canCounter(s),area=E.areaMagic(s);
   $("#foe").classList.toggle("warning", warning);
   $("#health").classList.toggle("warning",warning);
@@ -502,12 +502,12 @@ function scene() {
     write("#monsterLabel",E.monster(s).name);fitEnemyName();
   }
   $("#enemyTrait").title=E.enemyTrait(s);
-  $("#health").title=E.enemyTrait(s)+" · View enemy details";
+  
   write(
     "#enemyTrait",
     !monsterReady() ? "Loading encounter…" : warning ? (area ? "Party magic · "+E.threat(s).toFixed(1)+"s" : E.threat(s) <= E.perfectWindow ? "Parry now!" : "Incoming "+E.threat(s).toFixed(1)+"s") : E.enemyTrait(s),
   );
-  write("#life", rate(Math.max(0.01, life)) + " HP");
+  write("#life", (alive&&life<.01?"<0.01":rate(life)) + " HP");
   const down = E.down(s);
   write("#verb", down ? "Rally" : "Strike");
   const guard = $("#guard");
@@ -530,9 +530,13 @@ function scene() {
     100 * Math.max(0, 1 - s.guardCD / E.guardCooldown(s)) + "%";
   $("#strike").disabled = combatBlocked();
   $("#strike").classList.toggle("rally", down);
-  $("#hp").style.width = Math.max(0, (100 * life) / E.hp(s)) + "%";
+  const hpFill=$("#hp");
+  hpFill.style.width=(100*fraction)+"%";
+  hpFill.classList.toggle("alive",alive);
+  hpFill.classList.toggle("critical",alive&&fraction<.025);
+  $("#health").title=rate(life)+" / "+rate(maximum)+" HP · "+(alive&&fraction<.0001?"<0.01":rate(100*fraction))+"% · "+E.enemyTrait(s);
   $("#health").ariaLabel =
-    E.monster(s).name + ", " + rate(life) + " HP left. "+E.enemyTrait(s)+
+    E.monster(s).name + ", " + rate(life) + " of "+rate(maximum)+" HP left. "+E.enemyTrait(s)+
     (bossIntro.active?". Boss introduction.":". View enemy details.");
 }
 function paint() {
@@ -976,7 +980,7 @@ function guardHit() {
   if (waitingForCounter) {
     waitingForCounter = false;
     last = Date.now();
-  } else update();
+  } else update(true);
   if (!playing || combatBlocked()) return;
   const result = E.guard(s,presentation);
   if (!result||result.kind==="unblockable") return;
@@ -993,6 +997,12 @@ function guardHit() {
   paint();
   save();
 }
+let inputPaintPending=false;
+function paintSoon(){
+  if(inputPaintPending)return;
+  inputPaintPending=true;
+  requestAnimationFrame(()=>{inputPaintPending=false;if(playing&&!dialog.open){paint();lastPaint=Date.now();}});
+}
 function hit() {
   if (entering || !playing || dialog.open || combatBlocked()) return;
   const now = performance.now();
@@ -1001,7 +1011,7 @@ function hit() {
     waitingForCounter = false;
     last = Date.now();
     $("#tip").classList.remove("on");
-  } else update();
+  } else update(true);
   if (!playing || combatBlocked()) return;
   if (E.down(s)) {
     E.rally(s);
@@ -1016,10 +1026,13 @@ function hit() {
   if(s.queuedHits.length>=40) return;
   const hit = E.prepare(s);
   if(!hit)return;
+  // The player hears the launch immediately. Impact applies damage later,
+  // preserving the movement and contact animation without duplicating audio.
+  play("strike",hit.hero);
   const delay = windup(hit.hero, hit.finisher, true);
   E.queueStrike(s,hit,delay/1000);
-  if (!delay) update();
-  paint();
+  if (!delay) update(true);
+  paintSoon();
 
 }
 function castSpell(id) {
@@ -1050,7 +1063,7 @@ function impact(hit) {
     !!(finisher || counter || burst),
     manual,
   );
-  if (!counter) play("hit", hero);
+  if (!counter&&!manual) play("hit", hero);
   if (loot) {
     stopCast();
     enemyCasting = false;
@@ -1726,20 +1739,36 @@ function act(a, i) {
   paint();
   save();
 }
-let guardPointerTime=-Infinity;
-$("#guard").addEventListener("pointerdown",e=>{
-  if(!e.isPrimary||e.button!==0||$("#guard").disabled||!playing||dialog.open)return;
-  guardPointerTime=performance.now();
-  start();guardHit();
+// Use pointer-down only on time-critical combat targets. Other buttons keep
+// ordinary click semantics; keyboard and assistive activation remain intact.
+let pointerCombat=null;
+function combatTarget(target){
+  if(!(target instanceof Element)||!target.closest("#scene")||target.closest("#appActions"))return null;
+  const action=target.closest("[data-act]");
+  if(action)return action.id==="strike"?"strike":action.id==="guard"?"guard":null;
+  return target.closest("button,a,input,select,textarea")?null:"strike";
+}
+document.addEventListener("pointerdown",e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  pointerCombat=null;
+  const action=combatTarget(e.target);
+  if(!action||!playing||dialog.open)return;
+  pointerCombat={action,time:performance.now()};
+  const button=$("#"+action);
+  if(button.disabled)return;
+  start();if(action==="guard")guardHit();else hit();
 });
+document.addEventListener("pointercancel",()=>{pointerCombat=null;});
 document.addEventListener("click", (e) => {
   start();
   if (e.target.closest("#appActions")) return;
+  const action=combatTarget(e.target);
+  if(action&&e.detail>0&&pointerCombat?.action===action&&performance.now()-pointerCombat.time<5000){
+    pointerCombat=null;return;
+  }
+  pointerCombat=null;
   const b = e.target.closest("[data-act]");
   if (b) {
-    // Pointerdown already resolved this time-critical action. Keep the
-    // normal click for keyboard/assistive input and programmatic activation.
-    if(b.id==="guard"&&e.detail>0&&performance.now()-guardPointerTime<1000)return;
     const [a, n] = b.dataset.act.split(":");
     act(a, Number(n));
   } else if (e.target.closest("#scene") && !dialog.open) hit();
@@ -1813,7 +1842,7 @@ function advance(now) {
   } else E.tick(s,dt,impact,incoming,false,presentation);
   if(E.defeated(s))gameOver();
 }
-function update() {
+function update(input=false) {
   if(!playing||document.hidden||entering)return;
   if(dialog.open) {
     last=Date.now();
@@ -1842,11 +1871,11 @@ function update() {
     enemyCasting = true;
     enemyCast(E.spirit(s), enemy * 1000,E.areaMagic(s));
   }
-  if (now - lastPaint >= 90) {
+  if (!input && now - lastPaint >= 90) {
     paint();
     lastPaint = now;
   }
-  if (now - lastSave > 3000) save();
+  if (!input && now - lastSave > 3000) save();
 }
 // A game gesture must never magnify the interface. Preserve ordinary
 // taps and one-finger scrolling, including rapid manual strikes.

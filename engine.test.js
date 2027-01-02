@@ -1147,3 +1147,19 @@ test("magic ranks develop automatically at milestones, scale every spell and sur
  saved.bulwark=9;saved.surge=12;assert(E.valid(saved));
  assert.equal(E.magicRank(E.fresh(),1),0);
 });
+
+test("a boss with a tiny real remainder stays alive, but cannot remain at zero representable HP",()=>{
+ const s=E.fresh();Object.assign(s,{runs:12,kills:35*N-1,record:35*N-1,runRecord:35*N-1,focusCD:.5});
+ const goal=E.hp(s),kills=s.kills;
+ s.progress=goal*.9999;
+ E.land(s,{hero:0,amount:goal*.00005/E.damageMultiplier(s,false,0),finisher:false,note:0},{oneEncounter:true});
+ assert.equal(s.kills,kills);assert(s.progress<goal);
+ // Obtain the directly preceding representable IEEE-754 value.
+ const bits=new DataView(new ArrayBuffer(8));bits.setFloat64(0,goal);
+ bits.setBigUint64(0,bits.getBigUint64(0)-1n);
+ s.progress=bits.getFloat64(0);
+ const lastHP=goal-s.progress;
+ assert(lastHP>0);assert.equal(s.progress+.75*lastHP,goal);
+ const hit=E.land(s,{hero:0,amount:.75*lastHP/E.damageMultiplier(s,false,0),finisher:false,note:0},{oneEncounter:true});
+ assert(hit.loot>0);assert.equal(s.kills,kills+1);assert.equal(s.progress,0);
+});

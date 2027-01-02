@@ -3393,3 +3393,12 @@ main {
   .manaLine{gap:1px;}
   .manaLine .magicRank{font-size:.68em;}
 }
+
+/* The endpoint jewels must never hide the remaining sliver of HP. The real
+   percentage controls width; a tiny luminous minimum only signals life. */
+#ground>#health .bar {margin-inline:6px;min-width:0;}
+#health .bar:before {left:-9px;}
+#health .bar:after {right:-9px;}
+#health #hp.alive {min-width:4px;}
+#health #hp.critical {background:#ff7264;box-shadow:0 0 3px #ff8e75,0 0 6px #ff534f;}
+#strike,#guard {touch-action:none;}

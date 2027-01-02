@@ -1,4 +1,4 @@
-const VERSION = "dawnblades-v3.9.0";
+const VERSION = "dawnblades-v3.9.1";
 const assets = [
   "./",
   "index.html",
@@ -35,7 +35,7 @@ for(let id=0;id<30;id++)assets.push("art/anim"+id+".webp");
 for(let id=0;id<3;id++)assets.push("art/ko"+id+".webp");
 for(const id of [5,11,22,25,27,28,29])assets.push("art/boss"+id+".webp","art/bossface"+id+".webp");
 const effects=["sword","star","claw","parry","vanish","coin","surge","roar"].map(n=>"audio/"+n+".mp3");
-assets.push(...effects,"audio/parry.wav");
+assets.push(...effects,...["parry","sword","star","claw","coin"].map(n=>"audio/"+n+".wav"));
 const music=["title","journey","battle","rebirth"].map(n=>"audio/"+n+".mp3");
 // v1 has no update control. Bootstrap those clients once. Future builds
 // stay in the waiting state until the player chooses Update.

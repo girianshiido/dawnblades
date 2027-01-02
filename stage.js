@@ -1,7 +1,7 @@
 import {atlasInfo,motion,camera,poseRegistration} from "./battle-art.js";
 import {realms} from "./bestiary.js";
 import {bossAtlasInfo,detailedBoss,bossAtlasSource,atlasGrid} from "./boss-art.js";
-import {heroFrame,heroTrajectory} from "./combat-presentation.js";
+import {heroFrame,heroTrajectory,manualAttackTiming,attackPhase} from "./combat-presentation.js";
 import {makeAtlasPrefetch} from "./monster-art.js";
 import {makeLandscapeLoader,makeLandscapeSwitch} from "./backdrop.js";
 import {spellColors,drawSpellEffect} from "./spell-effects.js";
@@ -345,7 +345,7 @@ function pose(t) {
     const attack=attacks[i];
     if(!attack)continue;
     const {start,duration,finisher,a,dash}=attack,sheet=sheets[i];
-    const u=(t-start)/duration,actor=actors[i],idle=actor.querySelector("img");
+    const u=attackPhase(t-start,duration,attack.contact,attack.phase),actor=actors[i],idle=actor.querySelector("img");
     if(u>=1||!sheet.naturalWidth||actor.hidden||actor.classList.contains("ko")){endAttack(i);continue;}
     if(u<0)continue;
     if(!actor.classList.contains("acting")){
@@ -402,18 +402,20 @@ export function windup(i, finisher, manual, deadline) {
     now = performance.now();
   const color = colors[i],
     active = attack && now - attack.start < attack.duration;
-  const duration = manual ? (finisher ? 570 : 460) : 590;
+  const timing=manual?manualAttackTiming(i,finisher,active):null;
+  const duration=timing?.duration??590;
   // Rapid input may add real contacts, but must not repeatedly restart a
   // half-finished animation (the primary source of visual twitching).
   const canPose = !active;
   if(active&&finisher)attack.finisher=true;
   const delay =
-    deadline ?? (canPose ? duration * 0.36 + (i === 0 ? 15 : 80) : 70);
+    deadline ?? timing?.contact ?? (canPose ? duration * 0.36 + (i === 0 ? 15 : 80) : 70);
   if (canPose && sheets[i].naturalWidth) {
     attacks[i] = {
       i,
-      start: now + delay - (duration * 0.36 + (i === 0 ? 15 : 80)),
+      start: timing ? now : now + delay - (duration * 0.36 + (i === 0 ? 15 : 80)),
       duration,
+      contact:timing?.contact,phase:timing?.phase,
       finisher,
       manual,
       a,
@@ -831,7 +833,8 @@ function draw(t) {
 }
 // Original generated recordings. Audio never enters combat calculations.
 const music=$("#theme"), tracks={title:"title",journey:"journey",battle:"battle",rebirth:"rebirth"};
-const cues=["parry","sword","star","claw","vanish","coin","surge","roar"];
+const cues=["parry","sword","star","claw","coin","vanish","surge","roar"];
+const pcmCues=new Set(["parry","sword","star","claw","coin"]);
 const buffers=new Map(), pendingAudio=new Map(), voices=new Set(),voiceMix=new Map();
 let audioEnabled=false,musicLevel=0,wanted="title",current="title",trackTimer,fadeTimer;
 let battleStarted=null,battleWarm=false;
@@ -845,7 +848,7 @@ function warmBattle(){
   // Prime the browser's HTTP/PWA cache without an additional audible player.
   fetch("audio/battle.mp3",{cache:"force-cache"}).then(r=>r.ok?r.arrayBuffer():null).catch(()=>{battleWarm=false;});
 }
-let lastCue=0;
+let lastCue=-Infinity,lastManual=-Infinity,lastParry=-Infinity;
 function playMusic(){
   if(audioEnabled&&musicLevel>0&&music.paused)music.play().catch(()=>{});
 }
@@ -885,7 +888,7 @@ function getBuffer(name){
   if(!ac)return Promise.resolve(null);
   if(!pendingAudio.has(name)){
     const ctx=ac;
-    pendingAudio.set(name,fetch("audio/"+name+(name==="parry"?".wav":".mp3")).then(r=>{
+    pendingAudio.set(name,fetch("audio/"+name+(pcmCues.has(name)?".wav":".mp3")).then(r=>{
       if(!r.ok)throw Error("Missing audio");return r.arrayBuffer();
     }).then(b=>ctx.decodeAudioData(b)).then(b=>{buffers.set(name,b);return b;})
       .catch(()=>null).finally(()=>pendingAudio.delete(name)));
@@ -911,37 +914,51 @@ export function configure(s,active){
     }catch{}
   }
 }
+const ordinaryCue=kind=>kind==="hit"||kind==="note"||kind==="strike";
+function stopVoice(source){
+  voices.delete(source);voiceMix.delete(source);
+  try{source.stop();}catch{}
+}
 export function play(type,n=0){
   if(!ac||!volume||ac.state!=="running")return;
-  const name=type==="hit"?(n===0?"sword":"star"):
+  const manual=type==="strike",ordinary=ordinaryCue(type);
+  const name=type==="hit"||manual?(n===0?"sword":"star"):
     type==="enemy"?(n===5?"roar":"claw"):
     type==="parry"?"parry":type==="loot"?"vanish":
     type==="overdrive"?"surge":type==="magic"?(n===1?"parry":n===5?"surge":"star"):"coin";
   const now=ac.currentTime;
-  // A fast clicker can create hundreds of overlapping sounds. Bound the load
-  // and avoid a permanent wash of repeated sword swings.
-  if((type==="hit"||type==="note")&&now-lastCue<.075)return;
-  if(type==="hit"||type==="note"||type==="parry")lastCue=now;
+  // Manual input owns its own immediate audio channel. Automatic hits must
+  // not mask it, nor cause a second sound at the delayed manual contact.
+  if(!manual&&ordinary&&(now-lastCue<.075||now-lastManual<.14||now-lastParry<.10))return;
   const buf=buffers.get(name);if(!buf){getBuffer(name);return;}
+  if(manual)lastManual=now;
+  else if(ordinary)lastCue=now;
   if(type==="parry"){
-    for(const {kind,gain} of voiceMix.values())if(kind==="hit"||kind==="note"){
+    lastParry=now;
+    for(const {kind,gain} of voiceMix.values())if(ordinaryCue(kind))
       gain.gain.setTargetAtTime(gain.gain.value*.12,now,.007);
-    }
   }
+  // Prefer a new manual or priority sound over an old ordinary tail.
+  // Never queue a sound for later, even under very rapid input.
   if(voices.size>=6){
-    if(type==="hit"||type==="note")return;
-    try{const ordinary=[...voiceMix].find(([,v])=>v.kind==="hit"||v.kind==="note");(ordinary?.[0]||voices.values().next().value).stop();}catch{}
+    if(ordinary&&!manual)return;
+    const old=[...voiceMix].find(([,v])=>ordinaryCue(v.kind));
+    if(manual&&!old)return;
+    stopVoice(old?.[0]||voices.values().next().value);
   }
   const source=ac.createBufferSource(), gain=ac.createGain();
   source.buffer=buf;
-  source.playbackRate.value=type==="parry"?1:(type==="magic"?[.9,.72,1.25,1.12,.82,1.05][n]||1:type==="hit"&&n===1?.79:1)*(0.94+Math.random()*.12);
-  gain.gain.value=volume*(type==="hit"?.36:type==="enemy"?.60:type==="note"?.26:type==="parry"?.82:.55);
-  // Mira uses the generated arcane impact with a rounded water-like timbre.
-  if(type==="hit"&&n===1){
+  source.playbackRate.value=type==="parry"?1:(type==="magic"?[.9,.72,1.25,1.12,.82,1.05][n]||1:
+    (type==="hit"||manual)?[1,.89,1.22][n]||1:1)*(.97+Math.random()*.06);
+  gain.gain.value=volume*(manual?(now-lastParry<.09?.22:.60):type==="hit"?.36:
+    type==="enemy"?.60:type==="note"?.26:type==="parry"?.82:.55);
+  // Mira's arcane impact has a rounder timbre than Syl's quick projectile.
+  if((type==="hit"||manual)&&n===1){
     const filter=ac.createBiquadFilter();filter.type="lowpass";filter.frequency.value=1850;
-    source.connect(filter);filter.connect(gain);
+    source.connect(filter);filter.connect(gain);source.onended=()=>filter.disconnect();
   }else source.connect(gain);
   gain.connect(ac.destination);voices.add(source);voiceMix.set(source,{kind:type,gain});
-  source.onended=()=>{voices.delete(source);voiceMix.delete(source);source.disconnect();gain.disconnect();};
+  const cleanup=source.onended;
+  source.onended=()=>{cleanup?.();voices.delete(source);voiceMix.delete(source);source.disconnect();gain.disconnect();};
   source.start(0);
 }

@@ -907,7 +907,10 @@ function damage(s, amount, st, piercing = false, hero=3, presentation) {
     // Drake bonded; bank the stage contributions only when its stage clears.
     if (zone(s) >= Math.floor(furthest(s)/fightCount(s)) && s.bond === 6)
       s.stageBond += ((contribution / goal) * (bonus(s, 5) - 1)) / fightCount(s);
-    if (hit < remaining) {
+    // At astronomical HP values a mathematically smaller hit can still round
+    // cumulative damage to the exact goal. Resolve that representable limit
+    // now instead of leaving a zero-HP monster until another attack.
+    if (hit < remaining && s.progress + hit < goal) {
       s.progress += hit;
       dealt += hit;
       left = 0;
